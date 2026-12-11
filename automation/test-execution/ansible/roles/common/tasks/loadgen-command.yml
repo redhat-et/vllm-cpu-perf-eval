@@ -49,10 +49,16 @@
 
 - name: Call load generator CLI to generate configuration
   when: loadgen_module_check.stat.exists
+  vars:
+    # Hide task output when generated config or env can contain a secret.
+    loadgen_task_no_log: >-
+      {{ (vllm_api_key is defined and vllm_api_key | length > 0) or
+         (hf_token is defined and hf_token | length > 0) }}
   block:
     - name: Build extra args JSON
       ansible.builtin.set_fact:
         loadgen_extra_args_json: "{{ loadgen_config.extra_args | default({}) | to_json }}"
+      no_log: "{{ loadgen_task_no_log }}"
 
     - name: Build load generator command arguments
       ansible.builtin.set_fact:
@@ -74,16 +80,19 @@
           - "{{ loadgen_config.max_seconds | default(600) }}"
           - --output-path
           - "{{ loadgen_config.output_path | default('/results') }}"
+      no_log: "{{ loadgen_task_no_log }}"
 
     - name: Add optional rate argument
       ansible.builtin.set_fact:
         loadgen_cmd_args: "{{ loadgen_cmd_args + ['--rate', loadgen_config.rate] }}"
       when: loadgen_config.rate is defined
+      no_log: "{{ loadgen_task_no_log }}"
 
     - name: Add optional dataset argument
       ansible.builtin.set_fact:
         loadgen_cmd_args: "{{ loadgen_cmd_args + ['--dataset', loadgen_config.dataset] }}"
       when: loadgen_config.dataset is defined
+      no_log: "{{ loadgen_task_no_log }}"
 
     - name: Add optional catalog workload argument
       ansible.builtin.set_fact:
@@ -92,16 +101,19 @@
         loadgen_config.catalog_workload is defined or
         (loadgen_config.extra_args is defined and
          loadgen_config.extra_args.catalog_workload is defined)
+      no_log: "{{ loadgen_task_no_log }}"
 
     - name: Add optional config file argument
       ansible.builtin.set_fact:
         loadgen_cmd_args: "{{ loadgen_cmd_args + ['--config-file', loadgen_config.config_file] }}"
       when: loadgen_config.config_file is defined
+      no_log: "{{ loadgen_task_no_log }}"
 
     - name: Add optional extra-args argument
       ansible.builtin.set_fact:
         loadgen_cmd_args: "{{ loadgen_cmd_args + ['--extra-args', loadgen_extra_args_json] }}"
       when: loadgen_config.extra_args is defined
+      no_log: "{{ loadgen_task_no_log }}"
 
     - name: Generate load generator configuration
       ansible.builtin.command:
@@ -111,10 +123,12 @@
       delegate_to: localhost
       become: false
       changed_when: false
+      no_log: "{{ loadgen_task_no_log }}"
 
     - name: Parse load generator CLI output
       ansible.builtin.set_fact:
         loadgen_cli_output: "{{ loadgen_cli_result.stdout | from_json }}"
+      no_log: "{{ loadgen_task_no_log }}"
 
     - name: Set load generator configuration variables
       ansible.builtin.set_fact:
@@ -124,6 +138,7 @@
         loadgen_output_format: "{{ loadgen_cli_output.output_format }}"
         loadgen_config_files: "{{ loadgen_cli_output.config_files | default({}) }}"
         loadgen_abstraction_used: true
+      no_log: "{{ loadgen_task_no_log }}"
 
     - name: Display load generator configuration
       ansible.builtin.debug:
@@ -135,6 +150,7 @@
           - "Config Files: {{ loadgen_config_files.keys() | list }}"
           - "Environment Variables: {{ loadgen_env.keys() | list }}"
       when: loadgen_cli_result is defined
+      no_log: "{{ loadgen_task_no_log }}"
 
   rescue:
     - name: Load generator abstraction failed
@@ -143,6 +159,7 @@
           - "WARNING: Load generator abstraction failed"
           - "Error: {{ loadgen_cli_result.stderr | default('Unknown error') }}"
           - "Falling back to traditional approach (if available)"
+      no_log: "{{ loadgen_task_no_log }}"
 
     - name: Mark abstraction as not used
       ansible.builtin.set_fact:

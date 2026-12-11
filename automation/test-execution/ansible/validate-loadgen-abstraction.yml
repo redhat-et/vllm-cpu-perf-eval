@@ -68,9 +68,9 @@
           - loadgen_output_format is defined
           - loadgen_output_format == "json"
           - loadgen_image is search("guidellm")
-          - loadgen_env.GUIDELLM_TARGET is defined
-          - loadgen_env.GUIDELLM_MODEL is defined
-          - loadgen_env.GUIDELLM_PROFILE == "sweep"
+          - "'run' in loadgen_cmd"
+          - loadgen_cmd | join(' ') is search("kind=openai_http")
+          - loadgen_cmd | join(' ') is search("kind=sweep")
         success_msg: "✓ GuideLLM configuration validated"
         fail_msg: "✗ GuideLLM configuration validation failed"
 
@@ -80,6 +80,7 @@
           - "GuideLLM Configuration:"
           - "  Image: {{ loadgen_image }}"
           - "  Output Format: {{ loadgen_output_format }}"
+          - "  Command: {{ loadgen_cmd | join(' ') }}"
           - "  Env Vars: {{ loadgen_env.keys() | list | length }} variables set"
 
     # ========================================================================
@@ -233,7 +234,7 @@
           - "✓ Load Generator Abstraction Validation PASSED"
           - "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
           - "All four load generators working correctly:"
-          - "  ✓ GuideLLM - environment variable configuration"
+          - "  ✓ GuideLLM - structured CLI command generation"
           - "  ✓ inference-perf - YAML config generation"
           - "  ✓ vLLM bench - CLI command generation"
           - "  ✓ MTEB - environment variable configuration"

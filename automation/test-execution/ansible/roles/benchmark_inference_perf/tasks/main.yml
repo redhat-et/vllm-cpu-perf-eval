@@ -35,6 +35,20 @@
          else (inference_perf_rate | default(inference_perf_cfg.rate | default('1,2,4,8'))
                | regex_replace('[\\[\\] ]', '') | split(',') | map('int') | list) }}
 
+- name: Validate catalog workload override matches the playbook workload
+  ansible.builtin.assert:
+    that:
+      - inference_perf_catalog_workload == workload_type
+    fail_msg: >-
+      inference_perf_catalog_workload
+      '{{ inference_perf_catalog_workload }}' conflicts with the
+      playbook-selected workload '{{ workload_type }}'. Set only
+      inference_perf_workload so the server configuration and load generator
+      run the same workload.
+  when:
+    - inference_perf_catalog_workload is defined
+    - inference_perf_catalog_workload | length > 0
+
 - name: Merge inference-perf configuration with flat overrides
   ansible.builtin.set_fact:
     inference_perf_cfg: "{{ inference_perf_cfg | combine({
@@ -42,7 +56,7 @@
         'use_container': (inference_perf_use_container if (inference_perf_use_container is defined and inference_perf_use_container is not none) else (inference_perf_cfg.use_container | default(true))),
         'cpuset_cpus': inference_perf_cpus | default(inference_perf_cfg.cpuset_cpus | default('16-31')),
         'cpuset_mems': inference_perf_numa_node | default(inference_perf_cfg.cpuset_mems | default('0')),
-        'catalog_workload': inference_perf_catalog_workload | default(inference_perf_cfg.catalog_workload | default(workload_type)),
+        'catalog_workload': workload_type,
         'rate': _inference_perf_rate,
         'num_workers': inference_perf_num_workers | default(inference_perf_cfg.num_workers | default(1)),
         'num_requests_per_stage': (inference_perf_num_requests_per_stage if inference_perf_num_requests_per_stage is defined else inference_perf_cfg.num_requests_per_stage | default(none)),
@@ -258,6 +272,10 @@
   changed_when: false
   failed_when: false
 
+- name: Record whether the inference-perf safety timeout expired
+  ansible.builtin.set_fact:
+    inference_perf_timed_out: "{{ (inference_perf_wait_result.rc | default(0) | int) == 124 }}"
+
 - name: Record inference-perf completion time and duration
   ansible.builtin.set_fact:
     inference_perf_end_epoch: "{{ lookup('pipe', 'date +%s') | int }}"
@@ -272,6 +290,19 @@
   register: inference_perf_exit_code
   changed_when: false
   failed_when: false
+
+- name: Get inference-perf container state
+  ansible.builtin.shell:
+    cmd: "podman inspect {{ inference_perf_container_name | quote }} --format '{{ '{{' }} .State.Status {{ '}}' }}' || echo missing"
+  args:
+    executable: /bin/bash
+  register: inference_perf_container_state
+  changed_when: false
+  failed_when: false
+
+- name: Record whether the inference-perf container exited
+  ansible.builtin.set_fact:
+    inference_perf_container_exited: "{{ (inference_perf_container_state.stdout | default('missing') | trim) == 'exited' }}"
 
 - name: Capture inference-perf logs
   ansible.builtin.command:
@@ -289,14 +320,36 @@
 - name: Display inference-perf logs on failure
   ansible.builtin.debug:
     msg: "{{ inference_perf_logs.stdout_lines | default([]) }}"
-  when: inference_perf_exit_code.stdout | default('1') != '0'
+  when: >-
+    (inference_perf_timed_out | bool) or
+    not (inference_perf_container_exited | bool) or
+    (inference_perf_exit_code.stdout | default('1')) != '0'
 
 - name: Remove completed inference-perf container
   containers.podman.podman_container:
     name: "{{ inference_perf_container_name }}"
     state: absent
-  when: inference_perf_exit_code.stdout is defined
+  when: inference_perf_container_state.stdout is defined
   no_log: true
+
+- name: Fail when the inference-perf safety timeout expired
+  ansible.builtin.fail:
+    msg: >-
+      inference-perf exceeded wait_timeout_seconds
+      ({{ inference_perf_cfg.wait_timeout_seconds }}s) and did not exit.
+      Check {{ results_path }}/inference-perf.log for details.
+  when: inference_perf_timed_out | bool
+
+- name: Fail when the inference-perf container did not exit
+  ansible.builtin.fail:
+    msg: >-
+      inference-perf container state is
+      '{{ inference_perf_container_state.stdout | default('missing') | trim }}'
+      instead of 'exited'. Check {{ results_path }}/inference-perf.log for
+      details.
+  when:
+    - not (inference_perf_timed_out | bool)
+    - not (inference_perf_container_exited | bool)
 
 - name: Fail when inference-perf did not complete successfully
   ansible.builtin.fail:
@@ -304,7 +357,10 @@
       inference-perf failed with exit code
       {{ inference_perf_exit_code.stdout | default('unknown') }}.
       Check {{ results_path }}/inference-perf.log for details.
-  when: inference_perf_exit_code.stdout | default('1') != '0'
+  when:
+    - not (inference_perf_timed_out | bool)
+    - inference_perf_container_exited | bool
+    - (inference_perf_exit_code.stdout | default('1')) != '0'
 
 - name: List generated result files
   ansible.builtin.find:

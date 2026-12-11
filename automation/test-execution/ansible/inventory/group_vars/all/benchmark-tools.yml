@@ -112,12 +112,9 @@ benchmark_tool:
     cpuset_cpus: "{{ inference_perf_cpus | default('16-31') }}"
     cpuset_mems: "{{ inference_perf_numa_node | default('0') }}"
 
-    # Curated CPU workload (catalog name). One of:
-    #   interactive-chat
-    #   reasoning
-    #   batch-summarization-rag
-    #   batch-synthetic-data-generation
-    catalog_workload: "interactive-chat"
+    # The workload is selected by the playbook via
+    # -e "inference_perf_workload=<name>"; the role rejects a conflicting
+    # inference_perf_catalog_workload override.
 
     # Concurrency levels to sweep. Override with -e '{"inference_perf_rate": "1,2,4,8"}'.
     rate: [1, 2, 4, 8]
