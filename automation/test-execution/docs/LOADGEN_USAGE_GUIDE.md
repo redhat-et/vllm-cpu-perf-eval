@@ -110,7 +110,7 @@ python3 -m shared.loadgens get-config guidellm \
     "GUIDELLM_MODEL": "TinyLlama/TinyLlama-1.1B-Chat-v1.0",
     ...
   },
-  "image": "ghcr.io/vllm-project/guidellm:0.9.0",
+  "image": "ghcr.io/vllm-project/guidellm:v0.8.1",
   "output_format": "json",
   "config_files": {}
 }

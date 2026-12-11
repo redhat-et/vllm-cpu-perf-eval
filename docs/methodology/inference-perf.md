@@ -34,7 +34,7 @@ in `automation/test-execution/shared/loadgens/inference_perf_workloads.py`.
 | Workload | Shape | CPU adaptation |
 | --- | --- | --- |
 | `interactive-chat` | Multi-turn chat, shared system prompt, dynamic per-conversation prompts | 10 conversations, 1–6 turns, 8K context |
-| `reasoning` | Decode-heavy single turn with long chain-of-thought output | 8 conversations, ~1K output mean, 4K output cap |
+| `reasoning` | Decode-heavy single turn with long chain-of-thought output | 5 conversations, ~1K output mean, 4K output cap |
 | `batch-summarization-rag` | Prefill-heavy long-document summarization | 10 conversations, 8K input cap |
 | `batch-synthetic-data-generation` | Decode-heavy bulk generation with uniform output | 10 conversations, 4K output cap |
 

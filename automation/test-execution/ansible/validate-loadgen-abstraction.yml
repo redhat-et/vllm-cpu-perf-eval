@@ -233,7 +233,7 @@
           - "✓ Load Generator Abstraction Validation PASSED"
           - "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
           - "All four load generators working correctly:"
-          - "  ✓ GuideLLM - structured CLI command generation"
+          - "  ✓ GuideLLM - environment variable configuration"
           - "  ✓ inference-perf - YAML config generation"
           - "  ✓ vLLM bench - CLI command generation"
           - "  ✓ MTEB - environment variable configuration"
