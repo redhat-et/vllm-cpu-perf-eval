@@ -120,6 +120,22 @@ test_default_container_image() {
     assert_equals "vllm/vllm-openai:latest" "$VLLM_CONTAINER_IMAGE" "Default container is upstream vLLM"
 }
 
+# Test 5b: sonnet is pinned to the v0.25.1 image because v0.35.0 removed it
+test_sonnet_container_image_default() {
+    local script_body
+    script_body=$(cat "$SUITE_SCRIPT")
+
+    assert_contains "$script_body" \
+        'DEFAULT_SONNET_VLLM_CONTAINER_IMAGE="docker.io/vllm/vllm-openai-cpu:v0.25.1"' \
+        "Sonnet default container is v0.25.1"
+    assert_contains "$script_body" \
+        'VLLM_CONTAINER_IMAGE_EXPLICIT="${VLLM_CONTAINER_IMAGE:-}"' \
+        "Explicit VLLM_CONTAINER_IMAGE is tracked"
+    assert_contains "$script_body" \
+        'container_image="$OFFLINE_BATCH_SONNET_VLLM_CONTAINER_IMAGE"' \
+        "Sonnet runs use the sonnet container image"
+}
+
 # Test 6: Check usage message exists
 test_usage_message() {
     local usage_output
@@ -129,6 +145,7 @@ test_usage_message() {
     assert_contains "$usage_output" "use-cases" "Usage shows use-cases mode"
     assert_contains "$usage_output" "use-case-sweep" "Usage shows use-case-sweep mode"
     assert_contains "$usage_output" "VLLM_CONTAINER_IMAGE" "Usage shows environment variable"
+    assert_contains "$usage_output" "OFFLINE_BATCH_SONNET_VLLM_CONTAINER_IMAGE" "Usage shows sonnet image override"
 }
 
 # Test 7: Test comma-separated model parsing (simulated)
@@ -173,6 +190,7 @@ test_script_executable
 test_model_constants
 test_all_models_list
 test_default_container_image
+test_sonnet_container_image_default
 test_usage_message
 test_comma_separated_models
 test_all_keyword_expansion

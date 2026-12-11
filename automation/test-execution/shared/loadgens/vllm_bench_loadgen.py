@@ -15,6 +15,34 @@ from .base import LoadGenerator, LoadGenConfig, LoadGenMetrics
 class VLLMBenchLoadGen(LoadGenerator):
     """vLLM bench serve load generator."""
 
+    # Datasets accepted by `vllm bench serve` in vLLM v0.35.0.
+    ONLINE_DATASETS = frozenset({
+        "sharegpt",
+        "burstgpt",
+        "random",
+        "random-mm",
+        "random-rerank",
+        "hf",
+        "custom",
+        "custom_audio",
+        "custom_image",
+        "prefix_repetition",
+        "spec_bench",
+        "speed_bench",
+        "timed_trace",
+    })
+    # Datasets accepted by `vllm bench throughput` in vLLM v0.35.0.
+    OFFLINE_BATCH_DATASETS = frozenset({
+        "sharegpt",
+        "burstgpt",
+        "random",
+        "random-mm",
+        "random-rerank",
+        "hf",
+        "prefix_repetition",
+        "custom_audio",
+    })
+
     @property
     def name(self) -> str:
         return "vllm_bench"
@@ -23,12 +51,42 @@ class VLLMBenchLoadGen(LoadGenerator):
     def version(self) -> str:
         return "0.35.0"  # vLLM version
 
+    def _validate_dataset(self, config: LoadGenConfig) -> None:
+        """Reject datasets that the vLLM v0.35.0 bench CLI does not accept."""
+        if not config.dataset:
+            return
+
+        if config.mode == "offline_batch":
+            allowed = self.OFFLINE_BATCH_DATASETS
+            cli = "vllm bench throughput"
+        else:
+            allowed = self.ONLINE_DATASETS
+            cli = "vllm bench serve"
+
+        if config.dataset in allowed:
+            return
+
+        guidance = ""
+        if config.dataset == "sonnet":
+            guidance = (
+                " The 'sonnet' dataset was removed in vLLM v0.35.0; pin"
+                " docker.io/vllm/vllm-openai-cpu:v0.25.1 to keep using it, or"
+                " switch to the 'sharegpt' or 'random' datasets."
+            )
+        raise ValueError(
+            f"Unsupported dataset '{config.dataset}' for {cli} in vLLM"
+            f" {self.version}. Supported datasets:"
+            f" {', '.join(sorted(allowed))}.{guidance}"
+        )
+
     def get_command(self, config: LoadGenConfig) -> List[str]:
         """Generate vllm bench command.
 
         Returns command arguments for running vllm bench serve (online)
         or vllm bench throughput (offline batch).
         """
+        self._validate_dataset(config)
+
         if config.mode == "offline_batch":
             return self._get_offline_batch_command(config)
 
@@ -194,6 +252,8 @@ class VLLMBenchLoadGen(LoadGenerator):
 
     def validate_config(self, config: LoadGenConfig) -> None:
         """Validate vLLM bench configuration."""
+        self._validate_dataset(config)
+
         if config.mode == "offline_batch":
             if not config.model and not config.model_path:
                 raise ValueError(

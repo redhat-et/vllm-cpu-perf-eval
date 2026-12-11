@@ -447,8 +447,8 @@ class TestVLLMBenchLoadGen:
         assert "256" in cmd
         assert "--random-output-len" not in cmd
 
-    def test_offline_batch_sonnet_uses_input_output_len(self, loadgen):
-        """Test offline batch with sonnet uses --input-len / --output-len."""
+    def test_offline_batch_sonnet_is_rejected(self, loadgen):
+        """Test sonnet is rejected because vLLM v0.35.0 removed it."""
         config = LoadGenConfig(
             model="test-model",
             mode="offline_batch",
@@ -456,13 +456,42 @@ class TestVLLMBenchLoadGen:
             dataset="sonnet",
             extra_args={"input_len": 512, "output_len": 256},
         )
-        cmd = loadgen.get_command(config)
-        assert "--input-len" in cmd
-        assert "--output-len" in cmd
-        assert "512" in cmd
-        assert "256" in cmd
-        assert "--random-input-len" not in cmd
-        assert "--random-output-len" not in cmd
+        with pytest.raises(ValueError, match="sonnet.*removed.*v0.25.1"):
+            loadgen.get_command(config)
+
+    def test_offline_batch_sonnet_validate_config_rejected(self, loadgen):
+        """Test validate_config rejects sonnet with migration guidance."""
+        config = LoadGenConfig(
+            model="test-model",
+            mode="offline_batch",
+            max_requests=100,
+            dataset="sonnet",
+        )
+        with pytest.raises(ValueError, match="Unsupported dataset 'sonnet'"):
+            loadgen.validate_config(config)
+
+    def test_offline_batch_unknown_dataset_is_rejected(self, loadgen):
+        """Test unknown datasets are rejected before invoking the CLI."""
+        config = LoadGenConfig(
+            model="test-model",
+            mode="offline_batch",
+            max_requests=100,
+            dataset="not-a-real-dataset",
+        )
+        with pytest.raises(ValueError, match="Unsupported dataset"):
+            loadgen.get_command(config)
+
+    def test_online_sonnet_is_rejected(self, loadgen):
+        """Test sonnet is also rejected for online mode."""
+        config = LoadGenConfig(
+            target_url="http://localhost:8000",
+            model="test-model",
+            workload_type="chat",
+            max_requests=100,
+            dataset="sonnet",
+        )
+        with pytest.raises(ValueError, match="vllm bench serve"):
+            loadgen.get_command(config)
 
 
 class TestMTEBLoadGen:
