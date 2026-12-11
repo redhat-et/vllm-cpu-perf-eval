@@ -25,7 +25,9 @@
 #        the suite does not provide one yet, so the flag is not passed today)
 #
 # Dataset types: sonnet, random, sharegpt
-#   - sonnet: Classic sonnet text (needs dataset_path)
+#   - sonnet: Classic sonnet text (needs dataset_path). vLLM v0.35.0 removed
+#     the built-in sonnet dataset, so this path defaults to the v0.25.1 image
+#     unless vllm_container_image is set explicitly.
 #   - random: Synthetic random tokens (defaults: 512 input tokens, 256
 #     output tokens). --random-input-len / --random-output-len override
 #     those defaults. Use for long-doc shapes (e.g. 4096→256); HF
@@ -54,7 +56,13 @@
 
     - name: Set default values
       ansible.builtin.set_fact:
-        vllm_container_image: "{{ vllm_container_image | default('docker.io/vllm/vllm-openai-cpu:v0.35.0') }}"
+        # vLLM v0.35.0 dropped the sonnet dataset, so sonnet runs must use a
+        # v0.25.1 image unless the caller explicitly overrides the image.
+        vllm_container_image: >-
+          {{ vllm_container_image | default(
+               'docker.io/vllm/vllm-openai-cpu:v0.25.1'
+               if dataset_name == 'sonnet'
+               else 'docker.io/vllm/vllm-openai-cpu:v0.35.0') }}
         cache_dir: "{{ lookup('env', 'HOME') }}/.cache/huggingface"
         datasets_dir: "{{ lookup('env', 'HOME') }}/datasets"
         results_base: "{{ playbook_dir }}/../../../results/llm"
@@ -191,7 +199,9 @@
 
     - name: Download sonnet dataset if needed
       ansible.builtin.get_url:
-        url: https://raw.githubusercontent.com/vllm-project/vllm/main/benchmarks/sonnet.txt
+        # Pinned to v0.25.1: the file was removed after v0.25.1 along with the
+        # sonnet dataset support.
+        url: https://raw.githubusercontent.com/vllm-project/vllm/v0.25.1/benchmarks/sonnet.txt
         dest: "{{ dut_datasets_dir }}/sonnet.txt"
         mode: "0644"
       when: dataset_name == 'sonnet' and dataset_path is not defined
