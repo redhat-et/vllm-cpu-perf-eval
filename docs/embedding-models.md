@@ -313,7 +313,7 @@ Override default benchmark settings:
 -e "use_container=true"
 
 # Custom vllm-bench container image
--e "vllm_bench_image=docker.io/vllm/vllm-openai-cpu:v0.25.1"
+-e "vllm_bench_image=docker.io/vllm/vllm-openai-cpu:v0.35.0"
 ```
 
 **Example: Test different input lengths**
@@ -337,7 +337,7 @@ Configuration in `inventory/group_vars/all/benchmark-tools.yml`:
 ```yaml
 vllm_bench:
   use_container: true
-  container_image: docker.io/vllm/vllm-openai-cpu:v0.25.1
+  container_image: docker.io/vllm/vllm-openai-cpu:v0.35.0
   num_prompts: 1000
 ```
 
@@ -349,7 +349,7 @@ The framework **automatically detects system architecture** and selects appropri
 
 | Architecture | vLLM Server Image | vllm-bench/GuideLLM Image |
 |--------------|-------------------|---------------------------|
-| **x86_64/amd64** | `docker.io/vllm/vllm-openai-cpu:v0.25.1` | `docker.io/vllm/vllm-openai-cpu:v0.25.1` |
+| **x86_64/amd64** | `docker.io/vllm/vllm-openai-cpu:v0.35.0` | `docker.io/vllm/vllm-openai-cpu:v0.35.0` |
 | **aarch64/arm64** | `quay.io/mtahhan/vllm:arm-base-cpu` | `quay.io/mtahhan/vllm:arm-base-cpu` |
 
 ### How It Works

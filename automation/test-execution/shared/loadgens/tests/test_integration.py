@@ -85,12 +85,12 @@ class TestGuideLLMLoadGen:
     def test_name_and_version(self, loadgen):
         """Test load generator name and version."""
         assert loadgen.name == "guidellm"
-        assert loadgen.version == "0.8.1"
+        assert loadgen.version == "0.9.0"
 
     def test_get_container_image(self, loadgen):
         """Test container image generation."""
         image = loadgen.get_container_image()
-        assert image == "ghcr.io/vllm-project/guidellm:v0.8.1"
+        assert image == "ghcr.io/vllm-project/guidellm:0.9.0"
 
     def test_is_v7_or_later(self, loadgen):
         """Test version detection property."""
@@ -313,12 +313,12 @@ class TestVLLMBenchLoadGen:
     def test_name_and_version(self, loadgen):
         """Test load generator name and version."""
         assert loadgen.name == "vllm_bench"
-        assert loadgen.version == "0.25.1"
+        assert loadgen.version == "0.35.0"
 
     def test_get_container_image(self, loadgen):
         """Test container image generation."""
         image = loadgen.get_container_image()
-        assert image == "vllm/vllm-openai-cpu:v0.25.1"
+        assert image == "vllm/vllm-openai-cpu:v0.35.0"
 
     def test_get_command_embedding(self, loadgen, config):
         """Test command generation for embedding workload."""

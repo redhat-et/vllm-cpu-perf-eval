@@ -6,7 +6,7 @@
 #
 # Prerequisites:
 #   - Models defined in models/audio-models/model-matrix.yaml
-#   - vLLM v0.20.0 or v0.25.1 with VLLM_USE_V2_MODEL_RUNNER=0 workaround
+#   - vLLM v0.35.0 (or newer); do NOT set VLLM_USE_V2_MODEL_RUNNER
 #
 # Usage:
 #   ./run-audio-suite.sh [options]
@@ -196,7 +196,6 @@ for model in "${FINAL_MODELS[@]}"; do
                 "-e" "test_model=$model"
                 "-e" "test_scenario=$scenario"
                 "-e" "requested_cores=$cores"
-                "-e" '{"vllm_env_vars": {"VLLM_USE_V2_MODEL_RUNNER": "0"}}'
             )
 
             if [[ -n "${DTYPE_INPUT:-}" ]]; then

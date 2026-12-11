@@ -497,14 +497,15 @@ sudo podman run --rm -it \\
   --cpuset-cpus=${GUIDE_CPUS} \\
   --cpuset-mems=${GUIDE_NODE} \\
   -v "/tmp/results:/results:z" \\
-  -e GUIDELLM_TARGET=http://localhost:8000 \\
-  -e GUIDELLM_PROFILE=sweep \\
-  -e GUIDELLM_MAX_SECONDS=180 \\
-  -e GUIDELLM_DATA="prompt_tokens=256,output_tokens=128" \\
-  -e GUIDELLM_OUTPUTS="html,json,csv" \\
   -e HF_TOKEN=\$HF_TOKEN \\
-  -e GUIDELLM_MAX_CONCURRENCY=196 \\
-  ghcr.io/vllm-project/guidellm:v0.8.1
+  ghcr.io/vllm-project/guidellm:0.9.0 run \\
+  --backend "kind=openai_http,target=http://localhost:8000" \\
+  --profile "kind=sweep,warmup=0.1,cooldown=30" \\
+  --data "kind=synthetic_text,prompt_tokens=256,output_tokens=128" \\
+  --tokenizer "kind=huggingface_auto,model=TinyLlama/TinyLlama-1.1B-Chat-v0.6" \\
+  --constraint "kind=max_duration,seconds=180" \\
+  --output "kind=json,path=/results/benchmarks.json" \\
+  --output "kind=csv,path=/results/benchmarks.csv"
 
 After reboot, validate configuration:
   cat /proc/cmdline | tr ' ' '\\n' | grep -E 'isolcpus|nohz|rcu|irq|pstate'

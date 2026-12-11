@@ -46,7 +46,7 @@ Future stages will incorporate the following goals:
 
 ## Performance Evaluation Utility
 
-The chosen Performance Evaluation tool is **GuideLLM** (specifically v0.5.0).
+The chosen Performance Evaluation tool is **GuideLLM** (specifically v0.9.0).
 GuideLLM is a platform for evaluating and optimizing the deployment of Large
 Language Models (LLMs). By simulating real-world inference workloads, GuideLLM
 enables users to assess the performance, resource requirements, and cost
@@ -61,32 +61,31 @@ workload necessary to test the system under realistic or stress conditions.
 
 <!-- markdownlint-disable MD013 MD060 -->
 
-| Test Type | Guidellm CLI Parameter Example | Guidellm Podman Parameter Example |
+| Test Type | GuideLLM CLI Parameter Example | GuideLLM Podman Parameter Example |
 | --- | --- | --- |
-| **concurrent** | `guidellm benchmark --target "http://localhost:8000" --profile concurrent --warmup 0.1 --rate 1,2,4,8,16,32 --max-seconds 600 --request-timeout 600 --data "prompt_tokens=512,output_tokens=256"` | `sudo podman run --rm -it --network=host --cpuset-cpus=17-31 -v "/tmp/results:/results:z" -e GUIDELLM_TARGET=http://localhost:8000 -e GUIDELLM_PROFILE=concurrent -e GUIDELLM_RATE=1,2,4,8,16,32 -e GUIDELLM_MAX_SECONDS=600 -e GUIDELLM_REQUEST_TIMEOUT=600 -e GUIDELLM_WARMUP=0.1 -e GUIDELLM_DATA="prompt_tokens=512,output_tokens=256" -e HF_TOKEN=$HF_TOKEN ghcr.io/vllm-project/guidellm:v0.8.1` |
-| **sweep** | `guidellm benchmark --target "http://localhost:8000" --profile sweep --warmup 30 --rampup 15.0 --max-requests 130 --data "prompt_tokens=512,output_tokens=256"` | `sudo podman run --rm -it --network=host --cpuset-cpus=17-31 -v "/tmp/results:/results:z" -e GUIDELLM_TARGET=http://localhost:8000 -e GUIDELLM_PROFILE=sweep -e GUIDELLM_RAMPUP=15.0 -e GUIDELLM_WARMUP=30 -e GUIDELLM_MAX_REQUESTS=130 -e GUIDELLM_DATA="prompt_tokens=512,output_tokens=256" -e HF_TOKEN=$HF_TOKEN ghcr.io/vllm-project/guidellm:v0.8.1` |
-| **synchronous** | `guidellm benchmark --target "http://localhost:8000" --profile synchronous --warmup 30 --max-requests 100 --data "prompt_tokens=512,output_tokens=256"` | `sudo podman run --rm -it --network=host --cpuset-cpus=17-31 -v "/tmp/results:/results:z" -e GUIDELLM_TARGET=http://localhost:8000 -e GUIDELLM_PROFILE=synchronous -e GUIDELLM_WARMUP=30 -e GUIDELLM_MAX_REQUESTS=100 -e GUIDELLM_DATA="prompt_tokens=512,output_tokens=256" -e HF_TOKEN=$HF_TOKEN ghcr.io/vllm-project/guidellm:v0.8.1` |
-| **poisson** | `guidellm benchmark --target "http://localhost:8000" --profile poisson --warmup 30 --rate 32 --max-requests 280 --data "prompt_tokens=512,output_tokens=256"` | `sudo podman run --rm -it --network=host --cpuset-cpus=17-31 -v "/tmp/results:/results:z" -e GUIDELLM_TARGET=http://localhost:8000 -e GUIDELLM_PROFILE=poisson -e GUIDELLM_RATE=32 -e GUIDELLM_MAX_REQUESTS=280 -e GUIDELLM_WARMUP=30 -e GUIDELLM_DATA="prompt_tokens=512,output_tokens=256" -e HF_TOKEN=$HF_TOKEN ghcr.io/vllm-project/guidellm:v0.8.1` |
+| **concurrent** | `guidellm run --backend "kind=openai_http,target=http://localhost:8000" --profile "kind=concurrent,warmup=0.1,streams=1" --override profile.streams 1,2,4,8,16,32 --data "kind=synthetic_text,prompt_tokens=512,output_tokens=256" --tokenizer "kind=huggingface_auto,model=TinyLlama/TinyLlama-1.1B-Chat-v1.0" --constraint "kind=max_duration,seconds=600"` | `sudo podman run --rm -it --network=host --cpuset-cpus=17-31 -v "/tmp/results:/results:z" -e HF_TOKEN=$HF_TOKEN ghcr.io/vllm-project/guidellm:0.9.0 run --backend "kind=openai_http,target=http://localhost:8000" --profile "kind=concurrent,warmup=0.1,streams=1" --override profile.streams 1,2,4,8,16,32 --data "kind=synthetic_text,prompt_tokens=512,output_tokens=256" --tokenizer "kind=huggingface_auto,model=TinyLlama/TinyLlama-1.1B-Chat-v1.0" --constraint "kind=max_duration,seconds=600"` |
+| **sweep** | `guidellm run --backend "kind=openai_http,target=http://localhost:8000" --profile "kind=sweep,warmup=30" --data "kind=synthetic_text,prompt_tokens=512,output_tokens=256" --tokenizer "kind=huggingface_auto,model=TinyLlama/TinyLlama-1.1B-Chat-v1.0" --constraint "kind=max_requests,count=130"` | `sudo podman run --rm -it --network=host --cpuset-cpus=17-31 -v "/tmp/results:/results:z" -e HF_TOKEN=$HF_TOKEN ghcr.io/vllm-project/guidellm:0.9.0 run --backend "kind=openai_http,target=http://localhost:8000" --profile "kind=sweep,warmup=30" --data "kind=synthetic_text,prompt_tokens=512,output_tokens=256" --tokenizer "kind=huggingface_auto,model=TinyLlama/TinyLlama-1.1B-Chat-v1.0" --constraint "kind=max_requests,count=130"` |
+| **synchronous** | `guidellm run --backend "kind=openai_http,target=http://localhost:8000" --profile "kind=synchronous,warmup=30" --data "kind=synthetic_text,prompt_tokens=512,output_tokens=256" --tokenizer "kind=huggingface_auto,model=TinyLlama/TinyLlama-1.1B-Chat-v1.0" --constraint "kind=max_requests,count=100"` | `sudo podman run --rm -it --network=host --cpuset-cpus=17-31 -v "/tmp/results:/results:z" -e HF_TOKEN=$HF_TOKEN ghcr.io/vllm-project/guidellm:0.9.0 run --backend "kind=openai_http,target=http://localhost:8000" --profile "kind=synchronous,warmup=30" --data "kind=synthetic_text,prompt_tokens=512,output_tokens=256" --tokenizer "kind=huggingface_auto,model=TinyLlama/TinyLlama-1.1B-Chat-v1.0" --constraint "kind=max_requests,count=100"` |
+| **poisson** | `guidellm run --backend "kind=openai_http,target=http://localhost:8000" --profile "kind=poisson,warmup=30,rate=32" --data "kind=synthetic_text,prompt_tokens=512,output_tokens=256" --tokenizer "kind=huggingface_auto,model=TinyLlama/TinyLlama-1.1B-Chat-v1.0" --constraint "kind=max_requests,count=280"` | `sudo podman run --rm -it --network=host --cpuset-cpus=17-31 -v "/tmp/results:/results:z" -e HF_TOKEN=$HF_TOKEN ghcr.io/vllm-project/guidellm:0.9.0 run --backend "kind=openai_http,target=http://localhost:8000" --profile "kind=poisson,warmup=30,rate=32" --data "kind=synthetic_text,prompt_tokens=512,output_tokens=256" --tokenizer "kind=huggingface_auto,model=TinyLlama/TinyLlama-1.1B-Chat-v1.0" --constraint "kind=max_requests,count=280"` |
 
 <!-- markdownlint-enable MD013 -->
 
 #### Parameter Clarifications
 
-**Warmup (`--warmup`):**
+**Warmup (`warmup` profile field):**
 
 - Excludes initial requests/time from metrics to allow the system to stabilize
-- With `--max-requests`: Value represents number of warmup requests (e.g.,
-  `--warmup 30` = first 30 requests excluded)
-- With time-based tests: Use fraction for percentage (e.g., `--warmup 0.1` =
+- With `--constraint kind=max_requests`: Value represents number of warmup
+  requests (e.g., `warmup=30` = first 30 requests excluded)
+- With time-based tests: Use fraction for percentage (e.g., `warmup=0.1` =
   10% of duration)
 - Warmup requests are executed but not included in final metrics
 
-**Rampup (`--rampup`):**
+**Rampup (`rampup` profile field):**
 
 - Gradually increases request rate over specified seconds to avoid sudden load
   spikes
-- Specified in seconds (e.g., `--rampup 15.0` = 15 seconds to reach target
-  rate)
+- Specified in seconds (e.g., `rampup=15.0` = 15 seconds to reach target rate)
 - Applicable to: `throughput`, `concurrent`, and `constant` profiles
 - Not applicable to: `synchronous` and `poisson` profiles
 - Helps identify system behavior during load transitions
@@ -118,7 +117,7 @@ define how user requests are submitted during the benchmarking process.
 
 | Type | Description | Primary Purpose / What It Measures |
 | --- | --- | --- |
-| **Sweep** | Runs synchronous (min), throughput (max) benchmarks, and then runs a series of benchmarks equally spaced between the two rates. The number of benchmarks is set by `--rate` (default is 10). | • Full load–latency curve (end-to-end scalability profile)<br>• Determines optimal operating point before saturation |
+| **Sweep** | Runs synchronous (min), throughput (max) benchmarks, and then runs a series of benchmarks equally spaced between the two rates. The number of benchmarks is set by the rate override (default is 10). | • Full load–latency curve (end-to-end scalability profile)<br>• Determines optimal operating point before saturation |
 | **Synchronous** | Runs a single stream of requests one at a time | • Baseline model response latency (no concurrency)<br>• Measures raw end-to-end response time per request<br>• Establishes performance floor before parallel load |
 | **Throughput** | Issues all requests concurrently to fully saturate the model/server. Equivalent to a "max load" test | • Maximum throughput capacity of the serving system<br>• Identifies saturation point where latency begins to increase sharply<br>• Useful for sizing instances or cores |
 | **Constant** | Sends requests at a fixed, steady rate (RPS), regardless of completion time. | • Stability of serving performance under steady, controlled load<br>• Queueing effects when request arrival exceeds processing rate |

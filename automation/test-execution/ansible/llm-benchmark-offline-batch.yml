@@ -54,7 +54,7 @@
 
     - name: Set default values
       ansible.builtin.set_fact:
-        vllm_container_image: "{{ vllm_container_image | default('docker.io/vllm/vllm-openai-cpu:v0.25.1') }}"
+        vllm_container_image: "{{ vllm_container_image | default('docker.io/vllm/vllm-openai-cpu:v0.35.0') }}"
         cache_dir: "{{ lookup('env', 'HOME') }}/.cache/huggingface"
         datasets_dir: "{{ lookup('env', 'HOME') }}/datasets"
         results_base: "{{ playbook_dir }}/../../../results/llm"
