@@ -132,6 +132,7 @@ nav:
           - Metrics: docs/methodology/metrics.md
           - Reporting: docs/methodology/reporting.md
           - Manual Sweep: docs/methodology/manual-sweep.md
+          - inference-perf: docs/methodology/inference-perf.md
       - Configuration:
           - docs/sections/configuration.md
           - Platform Setup (Intel): docs/platform-setup/x86/intel/deterministic-benchmarking.md

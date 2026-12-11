@@ -1,0 +1,324 @@
+---
+# Run an inference-perf benchmark
+#
+# Inputs (from the playbook):
+#   test_run_id, core_configuration, workload_type, bench_config
+#
+# workload_type must be one of the curated inference-perf catalog names:
+#   interactive-chat, reasoning, batch-summarization-rag,
+#   batch-synthetic-data-generation
+#
+# Flat overrides (optional):
+#   inference_perf_container_image, inference_perf_cpus,
+#   inference_perf_numa_node, inference_perf_catalog_workload,
+#   inference_perf_rate, inference_perf_num_workers,
+#   inference_perf_num_requests_per_stage, inference_perf_max_requests,
+#   inference_perf_max_seconds, inference_perf_request_timeout,
+#   inference_perf_wait_timeout_seconds, inference_perf_per_request_report,
+#   inference_perf_use_container, inference_perf_config_file
+
+- name: Detect architecture and set defaults
+  ansible.builtin.include_role:
+    name: common
+    tasks_from: detect-architecture
+
+- name: Get inference-perf configuration
+  ansible.builtin.set_fact:
+    inference_perf_cfg: "{{ benchmark_tool.inference_perf }}"
+    core_cfg: "{{ core_configuration }}"
+
+- name: Normalize concurrency levels
+  ansible.builtin.set_fact:
+    _inference_perf_rate: >-
+      {{ (inference_perf_rate | default(inference_perf_cfg.rate | default([1, 2, 4, 8])))
+         if (inference_perf_rate | default(inference_perf_cfg.rate | default([1, 2, 4, 8]))) is not string
+         else (inference_perf_rate | default(inference_perf_cfg.rate | default('1,2,4,8'))
+               | regex_replace('[\\[\\] ]', '') | split(',') | map('int') | list) }}
+
+- name: Merge inference-perf configuration with flat overrides
+  ansible.builtin.set_fact:
+    inference_perf_cfg: "{{ inference_perf_cfg | combine({
+        'container_image': inference_perf_container_image | default(inference_perf_cfg.container_image),
+        'use_container': (inference_perf_use_container if (inference_perf_use_container is defined and inference_perf_use_container is not none) else (inference_perf_cfg.use_container | default(true))),
+        'cpuset_cpus': inference_perf_cpus | default(inference_perf_cfg.cpuset_cpus | default('16-31')),
+        'cpuset_mems': inference_perf_numa_node | default(inference_perf_cfg.cpuset_mems | default('0')),
+        'catalog_workload': inference_perf_catalog_workload | default(inference_perf_cfg.catalog_workload | default(workload_type)),
+        'rate': _inference_perf_rate,
+        'num_workers': inference_perf_num_workers | default(inference_perf_cfg.num_workers | default(1)),
+        'num_requests_per_stage': (inference_perf_num_requests_per_stage if inference_perf_num_requests_per_stage is defined else inference_perf_cfg.num_requests_per_stage | default(none)),
+        'max_requests': inference_perf_max_requests | default(inference_perf_cfg.max_requests | default(1000)),
+        'max_seconds': inference_perf_max_seconds | default(inference_perf_cfg.max_seconds | default(600)),
+        'request_timeout': inference_perf_request_timeout | default(inference_perf_cfg.request_timeout | default(1800)),
+        'wait_timeout_seconds': inference_perf_wait_timeout_seconds | default(inference_perf_cfg.wait_timeout_seconds | default(3600)),
+        'per_request_report': (inference_perf_per_request_report if inference_perf_per_request_report is defined else inference_perf_cfg.per_request_report | default(false))
+      }) }}"
+
+- name: Validate catalog workload
+  ansible.builtin.assert:
+    that:
+      - inference_perf_cfg.catalog_workload in [
+          'interactive-chat',
+          'reasoning',
+          'batch-summarization-rag',
+          'batch-synthetic-data-generation'
+        ]
+    fail_msg: >-
+      Invalid inference-perf workload
+      '{{ inference_perf_cfg.catalog_workload }}'. Must be one of:
+      interactive-chat, reasoning, batch-summarization-rag,
+      batch-synthetic-data-generation.
+
+- name: Fail when the official amd64-only image is used on ARM
+  ansible.builtin.fail:
+    msg: |
+      The official inference-perf v0.7.1 image is published for linux/amd64
+      only; this host is {{ system_arch.stdout }}.
+
+      Build an arm64 image and set:
+        -e "inference_perf_container_image=<your-image>"
+  when:
+    - system_arch.stdout in ['aarch64', 'arm64']
+    - inference_perf_cfg.container_image == 'quay.io/inference-perf/inference-perf:v0.7.1'
+
+- name: Set model name for results path
+  ansible.builtin.set_fact:
+    resolved_model: "{{ actual_model | default(test_model) }}"
+
+- name: Set results path
+  ansible.builtin.set_fact:
+    results_path: "{{ bench_config.results_dir }}/{{ resolved_model | replace('/', '__') }}/{{ workload_type }}-{{ test_run_id }}/{{ core_cfg.name }}"
+
+- name: Create results directory for this test
+  ansible.builtin.file:
+    path: "{{ results_path }}"
+    state: directory
+    mode: "0777"
+    recurse: true
+
+- name: Build inference-perf extra args
+  ansible.builtin.set_fact:
+    _inference_perf_extra_args:
+      catalog_workload: "{{ inference_perf_cfg.catalog_workload }}"
+      concurrency_levels: "{{ inference_perf_cfg.rate }}"
+      num_workers: "{{ inference_perf_cfg.num_workers | int }}"
+      request_timeout: "{{ inference_perf_cfg.request_timeout | int }}"
+      per_request_report: "{{ inference_perf_cfg.per_request_report | bool }}"
+
+- name: Add explicit per-stage request count
+  ansible.builtin.set_fact:
+    _inference_perf_extra_args: "{{ _inference_perf_extra_args | combine({'num_requests_per_stage': inference_perf_cfg.num_requests_per_stage | int}) }}"
+  when:
+    - inference_perf_cfg.num_requests_per_stage is not none
+    - inference_perf_cfg.num_requests_per_stage | string | length > 0
+
+- name: Add API key when configured
+  ansible.builtin.set_fact:
+    _inference_perf_extra_args: "{{ _inference_perf_extra_args | combine({'api_key': vllm_api_key}) }}"  # pragma: allowlist secret
+  when:
+    - vllm_api_key is defined
+    - vllm_api_key | length > 0
+  no_log: true
+
+- name: Add Hugging Face token when configured
+  ansible.builtin.set_fact:
+    _inference_perf_extra_args: "{{ _inference_perf_extra_args | combine({'HF_TOKEN': hf_token}) }}"
+  when:
+    - hf_token is defined
+    - hf_token | length > 0
+  no_log: true
+
+- name: Read existing inference-perf config file
+  ansible.builtin.slurp:
+    src: "{{ inference_perf_config_file }}"
+  register: _inference_perf_config_file_content
+  delegate_to: localhost
+  become: false
+  when:
+    - inference_perf_config_file is defined
+    - inference_perf_config_file | length > 0
+
+- name: Add existing config file content to extra args
+  ansible.builtin.set_fact:
+    _inference_perf_extra_args: "{{ _inference_perf_extra_args | combine({'config_file_content': (_inference_perf_config_file_content.content | b64decode)}) }}"
+  when:
+    - inference_perf_config_file is defined
+    - inference_perf_config_file | length > 0
+
+- name: Generate inference-perf configuration
+  ansible.builtin.include_role:
+    name: common
+    tasks_from: loadgen-command
+  vars:
+    loadgen_name: "inference_perf"
+    loadgen_config:
+      target_url: "http://{{ bench_config.vllm_host }}:{{ bench_config.vllm_port }}"
+      model: "{{ resolved_model }}"
+      workload_type: "{{ inference_perf_cfg.catalog_workload }}"
+      max_requests: "{{ inference_perf_cfg.max_requests }}"
+      max_seconds: "{{ inference_perf_cfg.max_seconds }}"
+      rate: "{{ inference_perf_cfg.rate | join(',') }}"
+      output_path: "/results"
+      catalog_workload: "{{ inference_perf_cfg.catalog_workload }}"
+      extra_args: "{{ _inference_perf_extra_args }}"
+
+- name: Require the load generator abstraction
+  ansible.builtin.assert:
+    that:
+      - loadgen_abstraction_used | default(false) | bool
+      - loadgen_config_files | default({}) | length > 0
+    fail_msg: >-
+      The inference-perf load generator abstraction did not produce a config
+      file. Ensure python3 and the shared/loadgens module are available on the
+      controller.
+
+- name: Write inference-perf config files
+  ansible.builtin.copy:
+    content: "{{ item.value }}"
+    dest: "{{ results_path }}/{{ item.key }}"
+    mode: "0600"
+  loop: "{{ loadgen_config_files | dict2items }}"
+  no_log: "{{ vllm_api_key is defined and vllm_api_key | length > 0 }}"
+
+- name: Display inference-perf configuration
+  ansible.builtin.debug:
+    msg:
+      - "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+      - "inference-perf Benchmark Configuration"
+      - "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+      - "Mode: {{ 'Container' if inference_perf_cfg.use_container | bool else 'Host' }}"
+      - "Image: {{ inference_perf_cfg.container_image }}"
+      - "Target: http://{{ bench_config.vllm_host }}:{{ bench_config.vllm_port }}"
+      - "Model/Tokenizer: {{ resolved_model }}"
+      - "Workload: {{ inference_perf_cfg.catalog_workload }}"
+      - "Concurrency levels: {{ inference_perf_cfg.rate }}"
+      - "Workers: {{ inference_perf_cfg.num_workers }}"
+      - "Max Requests (budget): {{ inference_perf_cfg.max_requests }}"
+      - "Request Timeout: {{ inference_perf_cfg.request_timeout }}s"
+      - "Safety Timeout: {{ inference_perf_cfg.wait_timeout_seconds }}s"
+      - "Results: {{ results_path }}"
+      - "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+
+- name: Fail when host execution was requested
+  ansible.builtin.fail:
+    msg: >-
+      inference-perf is container-only in this framework. Use
+      inference_perf_use_container=true (the default), or run the CLI
+      manually on a host with inference-perf installed.
+  when: not (inference_perf_cfg.use_container | bool)
+
+- name: Pull inference-perf container image
+  containers.podman.podman_image:
+    name: "{{ inference_perf_cfg.container_image }}"
+    state: present
+
+- name: Build inference-perf container name
+  ansible.builtin.set_fact:
+    inference_perf_container_name: "inference-perf-{{ workload_type | regex_replace('[^a-zA-Z0-9_.-]', '-') }}-{{ core_cfg.name | default(core_cfg.cpuset_cpus | default('auto')) | regex_replace('[^a-zA-Z0-9_.-]', '-') }}-loadgen-numa{{ inference_perf_cfg.cpuset_mems | replace('n/a', 'na') | regex_replace('[^a-zA-Z0-9_.-]', '-') }}"
+
+- name: Start inference-perf container
+  containers.podman.podman_container:
+    name: "{{ inference_perf_container_name }}"
+    image: "{{ inference_perf_cfg.container_image }}"
+    state: started
+    rm: false
+    detach: true
+    network: host
+    cpuset_cpus: "{{ omit if ansible_facts['system'] == 'Darwin' else inference_perf_cfg.cpuset_cpus }}"
+    cpuset_mems: "{{ omit if ansible_facts['system'] == 'Darwin' else inference_perf_cfg.cpuset_mems }}"
+    volumes:
+      - "{{ results_path }}:/results:z"
+    env: "{{ loadgen_env }}"
+    command: "{{ loadgen_cmd | join(' ') }}"
+    log_driver: journald
+    log_opt:
+      tag: "{{ inference_perf_container_name }}"
+  register: inference_perf_container
+  no_log: true
+
+- name: Record inference-perf wait start time
+  ansible.builtin.set_fact:
+    inference_perf_wait_start_epoch: "{{ lookup('pipe', 'date +%s') | int }}"
+    inference_perf_poll_seconds: 15
+
+- name: Display benchmark start info
+  ansible.builtin.debug:
+    msg:
+      - "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+      - "inference-perf Benchmark Started"
+      - "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+      - "Container: {{ inference_perf_container.container.Id[:12] if (inference_perf_container is defined and inference_perf_container.container is defined and inference_perf_container.container.Id is defined) else 'N/A' }}"
+      - "Safety Timeout: {{ inference_perf_cfg.wait_timeout_seconds }}s"
+      - "{{ 'Location: localhost' if ansible_connection == 'local' else 'Location: ' + (ansible_host | default(inventory_hostname)) }}"
+      - "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+
+- name: Wait for inference-perf to complete
+  ansible.builtin.command:
+    cmd: "timeout {{ inference_perf_cfg.wait_timeout_seconds | int }} podman wait {{ inference_perf_container_name }}"
+  register: inference_perf_wait_result
+  changed_when: false
+  failed_when: false
+
+- name: Record inference-perf completion time and duration
+  ansible.builtin.set_fact:
+    inference_perf_end_epoch: "{{ lookup('pipe', 'date +%s') | int }}"
+    test_duration_seconds: "{{ (lookup('pipe', 'date +%s') | int) - (inference_perf_wait_start_epoch | int) }}"
+    test_duration_string: "{{ ((lookup('pipe', 'date +%s') | int) - (inference_perf_wait_start_epoch | int)) | string }}s"
+
+- name: Get inference-perf container exit code
+  ansible.builtin.shell:
+    cmd: "podman inspect {{ inference_perf_container_name | quote }} --format '{{ '{{' }} .State.ExitCode {{ '}}' }}' || echo 1"
+  args:
+    executable: /bin/bash
+  register: inference_perf_exit_code
+  changed_when: false
+  failed_when: false
+
+- name: Capture inference-perf logs
+  ansible.builtin.command:
+    cmd: "podman logs {{ inference_perf_container_name }}"
+  register: inference_perf_logs
+  changed_when: false
+  failed_when: false
+
+- name: Save inference-perf logs to the results directory
+  ansible.builtin.copy:
+    content: "{{ inference_perf_logs.stdout }}\n{{ inference_perf_logs.stderr }}"
+    dest: "{{ results_path }}/inference-perf.log"
+    mode: "0644"
+
+- name: Display inference-perf logs on failure
+  ansible.builtin.debug:
+    msg: "{{ inference_perf_logs.stdout_lines | default([]) }}"
+  when: inference_perf_exit_code.stdout | default('1') != '0'
+
+- name: Remove completed inference-perf container
+  containers.podman.podman_container:
+    name: "{{ inference_perf_container_name }}"
+    state: absent
+  when: inference_perf_exit_code.stdout is defined
+  no_log: true
+
+- name: Fail when inference-perf did not complete successfully
+  ansible.builtin.fail:
+    msg: >-
+      inference-perf failed with exit code
+      {{ inference_perf_exit_code.stdout | default('unknown') }}.
+      Check {{ results_path }}/inference-perf.log for details.
+  when: inference_perf_exit_code.stdout | default('1') != '0'
+
+- name: List generated result files
+  ansible.builtin.find:
+    paths: "{{ results_path }}"
+    patterns: "*.json,*.yaml,*.log"
+  register: inference_perf_result_files
+
+- name: Display result files
+  ansible.builtin.debug:
+    msg: "Generated {{ inference_perf_result_files.files | length }} files: {{ inference_perf_result_files.files | map(attribute='path') | map('basename') | list }}"
+
+- name: Save inference-perf version for metadata
+  ansible.builtin.set_fact:
+    inference_perf_version: "0.7.1"
+  delegate_to: localhost
+  become: false
+  delegate_facts: true

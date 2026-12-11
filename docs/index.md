@@ -50,6 +50,7 @@ Central index for the vLLM CPU Performance Evaluation framework.
 | [methodology/overview.md](methodology/overview.md) | Testing approach |
 | [methodology/metrics.md](methodology/metrics.md) | Metric definitions |
 | [methodology/reporting.md](methodology/reporting.md) | Result formats |
+| [methodology/inference-perf.md](methodology/inference-perf.md) | inference-perf load generation |
 | [dashboards-quickstart.md](dashboards-quickstart.md) | Streamlit visualization |
 | [mlflow.md](mlflow.md) | Experiment tracking |
 | [terminal-results-viewer.md](terminal-results-viewer.md) | CLI results viewer |

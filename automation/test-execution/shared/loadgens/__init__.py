@@ -3,8 +3,9 @@ Load Generator Abstraction Layer
 
 This module provides a unified interface for different load generator tools:
 - GuideLLM: LLM benchmarking (generative + embedding workloads)
-- MLPerf: Standard ML benchmarks (future)
-- MTEB: Massive Text Embedding Benchmark (future)
+- inference-perf: Kubernetes SIG multi-stage LLM benchmarking
+- vLLM bench: Built-in vLLM benchmarking
+- MTEB: Massive Text Embedding Benchmark
 
 Usage:
     from shared.loadgens import get_loadgen, list_loadgens
@@ -30,12 +31,14 @@ from typing import Dict, Type, List
 
 from .base import LoadGenerator, LoadGenConfig, LoadGenMetrics
 from .guidellm_loadgen import GuideLLMLoadGen
+from .inference_perf_loadgen import InferencePerfLoadGen
 from .vllm_bench_loadgen import VLLMBenchLoadGen
 from .mteb_loadgen import MTEBLoadGen
 
 # Registry of available load generators
 LOADGENS: Dict[str, Type[LoadGenerator]] = {
     "guidellm": GuideLLMLoadGen,
+    "inference_perf": InferencePerfLoadGen,
     "vllm_bench": VLLMBenchLoadGen,
     "mteb": MTEBLoadGen,
 }
@@ -45,7 +48,8 @@ def get_loadgen(name: str) -> LoadGenerator:
     """Get a load generator instance by name.
 
     Args:
-        name: Load generator name ('guidellm', 'vllm_bench', 'mteb')
+        name: Load generator name ('guidellm', 'inference_perf',
+            'vllm_bench', 'mteb')
 
     Returns:
         Load generator instance

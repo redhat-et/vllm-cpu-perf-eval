@@ -4,6 +4,7 @@
 
 The load generator abstraction provides a unified interface for different benchmarking tools:
 - **GuideLLM**: Full-featured LLM benchmarking (generative + embedding workloads)
+- **inference-perf**: Kubernetes SIG multi-stage LLM benchmarking (conversation replay, SLO/goodput)
 - **vLLM bench**: Built-in vLLM bench serve (generative + embedding workloads)
 - **MTEB**: Massive Text Embedding Benchmark (embedding quality evaluation)
 
@@ -17,6 +18,8 @@ shared/loadgens/cli.py                          ← CLI interface
 shared/loadgens/
   ├── base.py                                   ← Abstract interfaces
   ├── guidellm_loadgen.py                       ← GuideLLM implementation
+  ├── inference_perf_loadgen.py                 ← inference-perf implementation
+  ├── inference_perf_workloads.py               ← Curated inference-perf CPU workloads
   ├── vllm_bench_loadgen.py                     ← vLLM bench implementation
   └── mteb_loadgen.py                           ← MTEB implementation
 ```
@@ -36,6 +39,18 @@ shared/loadgens/
 **Workloads**: All generative + embedding
 **Output**: JSON with throughput, latency, TTFT, TPOT metrics
 
+### inference-perf
+**Purpose**: Multi-stage concurrency sweeps, conversation replay, goodput/SLO reporting
+**Container**: `quay.io/inference-perf/inference-perf:v0.7.1`
+**Workloads** (curated CPU catalog):
+`interactive-chat`, `reasoning`, `batch-summarization-rag`,
+`batch-synthetic-data-generation`
+**Interface**: generated YAML passed with `--config_file`
+**Output**: `summary_lifecycle_metrics.json`, per-stage metrics, optional per-request metrics
+
+See [inference-perf methodology](../../../docs/methodology/inference-perf.md) for
+workload shapes and CPU adaptations.
+
 ### MTEB
 **Purpose**: Embedding model quality evaluation
 **Container**: `quay.io/vllm-cpu-perf-eval/vllm-mteb:latest`
@@ -48,7 +63,7 @@ shared/loadgens/
 ### List available load generators
 ```bash
 python3 -m shared.loadgens list
-# Returns: ["guidellm", "vllm_bench", "mteb"]
+# Returns: ["guidellm", "inference_perf", "vllm_bench", "mteb"]
 ```
 
 ### Get load generator information
@@ -95,10 +110,41 @@ python3 -m shared.loadgens get-config guidellm \
     "GUIDELLM_MODEL": "TinyLlama/TinyLlama-1.1B-Chat-v1.0",
     ...
   },
-  "image": "ghcr.io/vllm-project/guidellm:v0.8.1",
-  "output_format": "json"
+  "image": "ghcr.io/vllm-project/guidellm:0.9.0",
+  "output_format": "json",
+  "config_files": {}
 }
 ```
+
+### Generate an inference-perf configuration
+```bash
+python3 -m shared.loadgens get-config inference_perf \
+  --target http://localhost:8000 \
+  --model "TinyLlama/TinyLlama-1.1B-Chat-v1.0" \
+  --workload reasoning \
+  --catalog-workload reasoning \
+  --rate "1,2,4" \
+  --max-requests 100 \
+  --extra-args '{"num_workers": 2}'
+```
+
+**Output**:
+```json
+{
+  "command": ["--config_file", "/results/inference-perf.yaml"],
+  "env": {"PYTHONUNBUFFERED": "1"},
+  "image": "quay.io/inference-perf/inference-perf:v0.7.1",
+  "output_format": "json",
+  "config_files": {
+    "inference-perf.yaml": "load:\n  type: concurrent\n  ..."
+  }
+}
+```
+
+Write each `config_files` entry into the container's `/results` mount before
+starting the container. To use an existing upstream config, pass
+`--config-file ./my-inference-perf.yaml`; its content is returned unchanged in
+`config_files`.
 
 ### Parse load generator results
 ```bash
@@ -135,7 +181,7 @@ Include the `loadgen-command.yml` task to generate configuration:
     name: common
     tasks_from: loadgen-command
   vars:
-    loadgen_name: "guidellm"  # or "vllm_bench", "mteb"
+    loadgen_name: "guidellm"  # or "inference_perf", "vllm_bench", "mteb"
     loadgen_config:
       target_url: "http://{{ bench_config.vllm_host }}:{{ bench_config.vllm_port }}"
       model: "{{ test_model }}"
@@ -145,6 +191,8 @@ Include the `loadgen-command.yml` task to generate configuration:
       rate: "10,20,40"
       output_path: "/results"
       dataset: "random"  # optional
+      catalog_workload: "reasoning"  # optional, inference-perf
+      config_file: "./my-inference-perf.yaml"  # optional, inference-perf
       extra_args:  # optional, load generator-specific
         profile: "sweep"
 ```
@@ -159,6 +207,7 @@ loadgen_cmd: [...]              # Command as list
 loadgen_env: {...}              # Environment variables
 loadgen_image: "..."            # Container image
 loadgen_output_format: "json"   # Output format
+loadgen_config_files: {...}     # Files to write (inference-perf)
 ```
 
 ### Example: Running with the abstraction
@@ -246,6 +295,29 @@ extra_args:
   languages: "eng"              # Language codes
   batch_size: 32                # Batch size
   HF_TOKEN: "hf_..."            # Hugging Face token
+```
+
+### inference-perf extra_args
+```yaml
+catalog_workload: "reasoning"   # Curated workload name (also top-level)
+extra_args:
+  num_workers: 2                 # Load-generator worker processes
+  concurrency_levels: [1, 2, 4] # Overrides rate
+  num_requests_per_stage: 20     # Per-stage request count
+  request_timeout: 1800          # Per-request timeout (seconds)
+  per_request_report: false      # Large; enable only for debugging
+  goodput:                       # SLO constraints in seconds
+    ttft: 2.0
+    tpot: 0.05
+  HF_TOKEN: "hf_..."            # Hugging Face token
+  # Profile field overrides (rarely needed):
+  num_conversations: 10
+  output_tokens_per_turn:
+    type: lognormal
+    min: 256
+    max: 4096
+    mean: 1024
+    std_dev: 800
 ```
 
 ## Configuration Object

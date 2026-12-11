@@ -162,6 +162,68 @@ test_configs:
     kv_cache_space: "40GiB"             # Fallback value - should be overridden by model-specific kv_cache_sizes
 
   # ============================================================================
+  # inference-perf Curated CPU Workloads
+  #
+  # Server-side shapes for the catalog workloads defined in
+  # shared/loadgens/inference_perf_workloads.py. Keep the max-model-len here
+  # greater than or equal to the maximum context the generated load can
+  # produce. The load generator itself uses distributions; the isl/osl values
+  # below are the conservative upper bounds used for server validation.
+  # ============================================================================
+
+  inference_perf_interactive_chat:
+    workload_type: "chat"
+    isl: 6144                           # Shared 1000 + dynamic 4000 + turn input 1000
+    osl: 3072                           # 6 turns x 512 output
+    variability: true
+    backend: "openai-completions"
+    vllm_args:
+      - "--dtype=auto"
+      - "--no-enable-prefix-caching"
+      - "--max-model-len=16384"         # Multi-turn context headroom
+      - "--block-size=128"
+    kv_cache_space: "40GiB"
+
+  inference_perf_reasoning:
+    workload_type: "reasoning"
+    isl: 2000                           # Profile input max
+    osl: 4096                           # Profile output max
+    variability: true
+    backend: "openai-completions"
+    vllm_args:
+      - "--dtype=auto"
+      - "--no-enable-prefix-caching"
+      - "--max-model-len=8192"          # 2000 + 4096 = 6096 + headroom
+      - "--block-size=128"
+    kv_cache_space: "40GiB"
+
+  inference_perf_batch_summarization_rag:
+    workload_type: "summarization"
+    isl: 8192                           # Profile input max
+    osl: 1024                           # Profile output max
+    variability: true
+    backend: "openai-completions"
+    vllm_args:
+      - "--dtype=auto"
+      - "--no-enable-prefix-caching"
+      - "--max-model-len=12288"         # 8192 + 1024 = 9216 + headroom
+      - "--block-size=128"
+    kv_cache_space: "40GiB"
+
+  inference_perf_batch_synthetic_data_generation:
+    workload_type: "batch_generation"
+    isl: 9216                           # Shared 1000 + profile input max 8192
+    osl: 4096                           # Profile output max
+    variability: true
+    backend: "openai-completions"
+    vllm_args:
+      - "--dtype=auto"
+      - "--no-enable-prefix-caching"
+      - "--max-model-len=16384"         # 9216 + 4096 = 13312 + headroom
+      - "--block-size=128"
+    kv_cache_space: "40GiB"
+
+  # ============================================================================
   # Variable Workloads (Realistic Traffic Simulation)
   # ============================================================================
 

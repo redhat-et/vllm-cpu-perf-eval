@@ -3,19 +3,22 @@
 #
 # This task file uses the load generator abstraction layer to generate
 # configuration (command, env vars, container image) for any supported
-# load generator: GuideLLM, vLLM bench, MTEB
+# load generator: GuideLLM, inference-perf, vLLM bench, MTEB
 #
 # Input Variables (required):
-#   loadgen_name: Load generator name ('guidellm', 'vllm_bench', 'mteb')
+#   loadgen_name: Load generator name ('guidellm', 'inference_perf',
+#     'vllm_bench', 'mteb')
 #   loadgen_config: Configuration dict with keys:
 #     - target_url: Target endpoint URL
 #     - model: Model name
 #     - workload_type: Workload type ('chat', 'embedding', etc.)
 #     - max_requests: Maximum number of requests
 #     - max_seconds: Maximum duration in seconds
-#     - rate: (optional) Request rate
+#     - rate: (optional) Request rate / concurrency levels
 #     - output_path: Output path for results
 #     - dataset: (optional) Dataset name/path
+#     - catalog_workload: (optional) Named workload catalog entry
+#     - config_file: (optional) Path to an existing config file
 #     - extra_args: (optional) Dict of additional args
 #
 # Output Variables:
@@ -23,6 +26,7 @@
 #   loadgen_env: Environment variables as dict
 #   loadgen_image: Container image
 #   loadgen_output_format: Output format ('json', etc.)
+#   loadgen_config_files: Dict of filename -> content to materialize
 #   loadgen_abstraction_used: Boolean indicating if abstraction was used
 
 - name: Get playbook directory on localhost
@@ -81,6 +85,19 @@
         loadgen_cmd_args: "{{ loadgen_cmd_args + ['--dataset', loadgen_config.dataset] }}"
       when: loadgen_config.dataset is defined
 
+    - name: Add optional catalog workload argument
+      ansible.builtin.set_fact:
+        loadgen_cmd_args: "{{ loadgen_cmd_args + ['--catalog-workload', loadgen_config.catalog_workload | default(loadgen_config.extra_args.catalog_workload, true)] }}"
+      when: >-
+        loadgen_config.catalog_workload is defined or
+        (loadgen_config.extra_args is defined and
+         loadgen_config.extra_args.catalog_workload is defined)
+
+    - name: Add optional config file argument
+      ansible.builtin.set_fact:
+        loadgen_cmd_args: "{{ loadgen_cmd_args + ['--config-file', loadgen_config.config_file] }}"
+      when: loadgen_config.config_file is defined
+
     - name: Add optional extra-args argument
       ansible.builtin.set_fact:
         loadgen_cmd_args: "{{ loadgen_cmd_args + ['--extra-args', loadgen_extra_args_json] }}"
@@ -105,6 +122,7 @@
         loadgen_env: "{{ loadgen_cli_output.env }}"
         loadgen_image: "{{ loadgen_cli_output.image }}"
         loadgen_output_format: "{{ loadgen_cli_output.output_format }}"
+        loadgen_config_files: "{{ loadgen_cli_output.config_files | default({}) }}"
         loadgen_abstraction_used: true
 
     - name: Display load generator configuration
@@ -114,6 +132,7 @@
           - "Image: {{ loadgen_image }}"
           - "Command: {{ loadgen_cmd | join(' ') }}"
           - "Output Format: {{ loadgen_output_format }}"
+          - "Config Files: {{ loadgen_config_files.keys() | list }}"
           - "Environment Variables: {{ loadgen_env.keys() | list }}"
       when: loadgen_cli_result is defined
 
