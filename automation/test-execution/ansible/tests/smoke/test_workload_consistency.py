@@ -94,11 +94,17 @@ class TestWorkloadConsistency:
         assert not errors, msg
 
     def test_no_duplicate_workload_types(self, test_workloads):
-        """Each workload should have a unique workload_type."""
+        """Each workload should have a unique workload_type.
+
+        inference-perf server configs are namespaced aliases of the GuideLLM
+        workload shapes (``inference_perf_*``), so they intentionally reuse
+        the same workload_type values.
+        """
         workload_types = [
             cfg["workload_type"]
-            for cfg in test_workloads["test_configs"].values()
+            for name, cfg in test_workloads["test_configs"].items()
             if "workload_type" in cfg
+            and not name.startswith("inference_perf_")
         ]
 
         duplicates = [
@@ -109,10 +115,17 @@ class TestWorkloadConsistency:
         assert not duplicates, msg
 
     def test_variable_workloads_have_stdev_params(self, test_workloads):
-        """Variable workloads must have stdev parameters."""
+        """Variable workloads must have stdev parameters.
+
+        inference-perf configs only bound the server context length; their
+        variability is expressed as distributions in the load generator
+        profile, not as GuideLLM ``isl_stdev``/``osl_stdev`` fields.
+        """
         errors = []
 
         for name, config in test_workloads["test_configs"].items():
+            if name.startswith("inference_perf_"):
+                continue
             if not config.get("variability", False):
                 continue
 
