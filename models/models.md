@@ -121,7 +121,7 @@ To maintain the focus on establishing stable, predictable baselines for core arc
 |-------|------|-----------|------------------------|
 | Mixtral-8x7B-Instruct-v0.1 | MoE (Mixture of Experts) | High - Sparse activation | Introduces sparse computation patterns; requires specialized configuration testing |
 | Codestral-7B | Mistral/SWA | High - Sliding window attention | Advanced attention mechanism; needs dedicated attention pattern analysis |
-| Mamba-1.4B | SSM (State Space Model) | High - Recurrent architecture | Non-transformer architecture; requires separate evaluation methodology |
+| Mamba-1.4B | SSM (State Space Model) | High - Recurrent architecture | Non-transformer architecture; requires separate evaluation methodology. vLLM >= 0.34 removed Mamba1 support, so this model cannot run on the default v0.35.0 image. |
 | Flan-T5-base | Encoder-Decoder | High - Seq2seq | Dual-stack architecture; needs separate encoder/decoder analysis |
 
 ### Why These Models Are Deferred

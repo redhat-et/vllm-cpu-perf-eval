@@ -68,9 +68,12 @@
           - loadgen_output_format is defined
           - loadgen_output_format == "json"
           - loadgen_image is search("guidellm")
-          - loadgen_env.GUIDELLM_TARGET is defined
-          - loadgen_env.GUIDELLM_MODEL is defined
-          - loadgen_env.GUIDELLM_PROFILE == "sweep"
+          - loadgen_cmd | length > 0
+          - "'run' in loadgen_cmd"
+          - "'--backend' in loadgen_cmd"
+          - "'--data' in loadgen_cmd"
+          - "'--profile' in loadgen_cmd"
+          - "'--output' in loadgen_cmd"
         success_msg: "✓ GuideLLM configuration validated"
         fail_msg: "✗ GuideLLM configuration validation failed"
 
@@ -185,7 +188,7 @@
           - "✓ Load Generator Abstraction Validation PASSED"
           - "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
           - "All three load generators working correctly:"
-          - "  ✓ GuideLLM - environment variable configuration"
+          - "  ✓ GuideLLM - structured CLI command generation"
           - "  ✓ vLLM bench - CLI command generation"
           - "  ✓ MTEB - environment variable configuration"
           - ""

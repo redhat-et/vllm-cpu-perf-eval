@@ -225,7 +225,7 @@ ansible-playbook -i inventory/hosts.yml llm-benchmark-offline-batch.yml \
   -e "dataset_name=sharegpt" \
   -e "num_prompts=100" \
   -e "requested_cores=32" \
-  -e "vllm_container_image=docker.io/vllm/vllm-openai-cpu:v0.25.1"
+  -e "vllm_container_image=docker.io/vllm/vllm-openai-cpu:v0.35.0"
 ```
 
 ## Results and Visualization

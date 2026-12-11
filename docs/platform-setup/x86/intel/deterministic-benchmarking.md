@@ -481,7 +481,8 @@ Why:
 Notes:
 
 - When using `--network=host`, **do not** use `-p` port mappings.
-- `GUIDELLM_TARGET` should be `http://localhost:<port>`.
+- The GuideLLM backend target should be
+  `--backend kind=openai_http,target=http://localhost:<port>`.
 
 ---
 
@@ -536,17 +537,16 @@ sudo podman run --rm -it \
   --cpuset-cpus=32-63 \
   --cpuset-mems=1 \
   -v "/tmp/results:/results:z" \
-  -e GUIDELLM_TARGET=http://localhost:8000 \
-  -e GUIDELLM_PROFILE=sweep \
-  -e GUIDELLM_MAX_SECONDS=600 \
-  -e GUIDELLM_MAX_REQUESTS=2000 \
-  -e GUIDELLM_DATA="prompt_tokens=256,output_tokens=128" \
-  -e GUIDELLM_OUTPUTS="html,json,csv" \
-  -e GUIDELLM__EXCLUDE_THROUGHPUT_TARGET=true \
-  -e GUIDELLM__EXCLUDE_THROUGHPUT_RESULT=true \
-  -e GUIDELLM__SATURATION_THRESHOLD=0.98 \
   -e HF_TOKEN=$HF_TOKEN \
-  <vllm-cpu-container-image>
+  <guidellm-container-image> run \
+  --backend "kind=openai_http,target=http://localhost:8000" \
+  --profile "kind=sweep,warmup=0.1,cooldown=30" \
+  --data "kind=synthetic_text,prompt_tokens=256,output_tokens=128" \
+  --tokenizer "kind=huggingface_auto,model=TinyLlama/TinyLlama-1.1B-Chat-v0.6" \
+  --constraint "kind=max_duration,seconds=600" \
+  --constraint "kind=max_requests,count=2000" \
+  --output "kind=json,path=/results/benchmarks.json" \
+  --output "kind=csv,path=/results/benchmarks.csv"
 ```
 
 #### guidellm Notes

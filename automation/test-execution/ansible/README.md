@@ -103,8 +103,8 @@ export ANSIBLE_SSH_KEY=~/.ssh/your-key.pem
 export HF_TOKEN=hf_xxxxx  # If using gated models like Llama
 
 # Container images (optional - defaults are provided)
-export VLLM_CONTAINER_IMAGE=docker.io/vllm/vllm-openai-cpu:v0.18.0
-export GUIDELLM_CONTAINER_IMAGE=ghcr.io/vllm-project/guidellm:v0.8.1
+export VLLM_CONTAINER_IMAGE=docker.io/vllm/vllm-openai-cpu:v0.35.0
+export GUIDELLM_CONTAINER_IMAGE=ghcr.io/vllm-project/guidellm:0.9.0
 
 # Health check timeout (optional - default: 600s)
 export VLLM_HEALTH_TIMEOUT=600
@@ -915,7 +915,7 @@ You should see messages indicating ZenDNN/ZenTorch are loaded.
 To use the standard vLLM container, simply unset the environment variables or set them to the default:
 
 ```bash
-export VLLM_CONTAINER_IMAGE=docker.io/vllm/vllm-openai-cpu:v0.18.0
+export VLLM_CONTAINER_IMAGE=docker.io/vllm/vllm-openai-cpu:v0.35.0
 unset VLLM_CONTAINER_ENTRYPOINT
 ```
 

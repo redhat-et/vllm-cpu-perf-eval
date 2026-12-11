@@ -26,7 +26,7 @@ class GuideLLMLoadGen(LoadGenerator):
 
     @property
     def version(self) -> str:
-        return "0.8.1"
+        return "0.9.0"
 
     @property
     def _is_v7_or_later(self) -> bool:
@@ -132,7 +132,8 @@ class GuideLLMLoadGen(LoadGenerator):
         return cmd
 
     def get_container_image(self) -> str:
-        return f"ghcr.io/vllm-project/guidellm:v{self.version}"
+        # GuideLLM publishes 0.9.0+ without the leading "v" (0.8.x had both).
+        return f"ghcr.io/vllm-project/guidellm:{self.version}"
 
     def get_env_vars(self, config: LoadGenConfig) -> Dict[str, str]:
         """Generate GuideLLM environment variables.
