@@ -25,14 +25,14 @@ shared/loadgens/
 
 ### GuideLLM
 **Purpose**: Comprehensive LLM benchmarking with multiple profiles
-**Container**: `ghcr.io/vllm-project/guidellm:v0.8.1`
+**Container**: `ghcr.io/vllm-project/guidellm:0.9.0`
 **Workloads**: chat, summarization, reasoning, batch_generation, embedding
 **Profiles**: sweep, synchronous, concurrent, throughput, constant, poisson
 **Output**: JSON, HTML, CSV
 
 ### vLLM bench
 **Purpose**: Built-in vLLM benchmarking tool
-**Container**: `vllm/vllm-openai-cpu:v0.25.1`
+**Container**: `vllm/vllm-openai-cpu:v0.35.0`
 **Workloads**: All generative + embedding
 **Output**: JSON with throughput, latency, TTFT, TPOT metrics
 
@@ -60,8 +60,8 @@ python3 -m shared.loadgens get-loadgen guidellm
 ```json
 {
   "name": "guidellm",
-  "version": "0.8.1",
-  "image": "ghcr.io/vllm-project/guidellm:v0.8.1",
+  "version": "0.9.0",
+  "image": "ghcr.io/vllm-project/guidellm:0.9.0",
   "output_format": "json",
   "supported_workloads": {
     "chat": true,
@@ -89,13 +89,20 @@ python3 -m shared.loadgens get-config guidellm \
 **Output**:
 ```json
 {
-  "command": [...],
+  "command": [
+    "run",
+    "--backend", "kind=openai_http,target=http://localhost:8000",
+    "--data", "kind=synthetic_text,prompt_tokens=512,output_tokens=512",
+    "--tokenizer", "kind=huggingface_auto,model=TinyLlama/TinyLlama-1.1B-Chat-v1.0",
+    "--profile", "kind=sweep,warmup=0.1,cooldown=30",
+    "--constraint", "kind=max_duration,seconds=300",
+    "--constraint", "kind=max_requests,count=100",
+    "--output", "kind=json,path=/results/benchmarks.json"
+  ],
   "env": {
-    "GUIDELLM_TARGET": "http://localhost:8000",
-    "GUIDELLM_MODEL": "TinyLlama/TinyLlama-1.1B-Chat-v1.0",
-    ...
+    "HF_TOKEN": "<optional>"
   },
-  "image": "ghcr.io/vllm-project/guidellm:v0.8.1",
+  "image": "ghcr.io/vllm-project/guidellm:0.9.0",
   "output_format": "json"
 }
 ```

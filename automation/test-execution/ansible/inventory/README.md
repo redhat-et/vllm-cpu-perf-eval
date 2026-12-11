@@ -284,14 +284,15 @@ benchmark_tool:
 
 ```bash
 # Install guidellm on the load generator host
-pip install guidellm  # Latest version (0.8.1+)
+pip install guidellm  # Latest version (0.9.0+)
 
 # Or specify a version
-pip install guidellm==0.8.1
+pip install guidellm==0.9.0
 ```
 
 **Version Compatibility:**
-- guidellm 0.4.0+ uses `guidellm benchmark run` CLI syntax (auto-detected)
+- guidellm 0.7.0+ uses the structured `guidellm run` CLI (auto-detected)
+- guidellm 0.4.0–0.6.x use `guidellm benchmark run` (auto-detected)
 - guidellm 0.3.x and earlier use `guidellm` directly (auto-detected)
 
 Useful for CI/CD environments, when avoiding container overhead, or when using specific Python versions.

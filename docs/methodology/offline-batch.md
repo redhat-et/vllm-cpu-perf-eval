@@ -81,6 +81,13 @@ use case is tested across the full range of core counts.
 | Shared-Prefix / Template | random 1024:64 | 1000 | Short-output template shape |
 | Ultra-Short Labeling | sharegpt | 2000 | Output 16 tokens, high volume |
 
+> **Note:** vLLM v0.35.0 removed the built-in `sonnet` dataset. The suite
+> therefore defaults sonnet runs to
+> `docker.io/vllm/vllm-openai-cpu:v0.25.1` (`OFFLINE_BATCH_SONNET_VLLM_CONTAINER_IMAGE`
+> overrides it) and pins the dataset download to the v0.25.1 tag. All other
+> datasets continue to use v0.35.0 by default. Setting `VLLM_CONTAINER_IMAGE`
+> explicitly takes precedence for every dataset.
+
 **Production questions each new use case answers:**
 
 - **Long-Doc Summarization** — How many long documents (reports, legal
@@ -225,7 +232,7 @@ ansible-playbook -i inventory/hosts.yml llm-benchmark-offline-batch.yml \
   -e "dataset_name=sharegpt" \
   -e "num_prompts=100" \
   -e "requested_cores=32" \
-  -e "vllm_container_image=docker.io/vllm/vllm-openai-cpu:v0.25.1"
+  -e "vllm_container_image=docker.io/vllm/vllm-openai-cpu:v0.35.0"
 ```
 
 ## Results and Visualization

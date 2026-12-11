@@ -272,10 +272,10 @@ test_dry_run_antares_runner() {
 test_dry_run_container_image_and_permissive() {
     local output
     output=$("$SUITE_SCRIPT" smoke \
-        --container-image docker.io/vllm/vllm-openai-cpu:v0.25.1 \
+        --container-image docker.io/vllm/vllm-openai-cpu:v0.35.0 \
         --permissive --dry-run 2>&1)
 
-    assert_contains "$output" "vllm_container_image=docker.io/vllm/vllm-openai-cpu:v0.25.1" \
+    assert_contains "$output" "vllm_container_image=docker.io/vllm/vllm-openai-cpu:v0.35.0" \
         "Dry-run forwards --container-image as vllm_container_image"
     assert_contains "$output" "vloc_permissive=true" \
         "Dry-run forwards --permissive as vloc_permissive=true"
