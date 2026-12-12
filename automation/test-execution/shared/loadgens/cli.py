@@ -82,10 +82,22 @@ def cmd_get_config(args: argparse.Namespace) -> None:
     """Generate load generator configuration."""
     loadgen = get_loadgen(args.name)
 
-    # Build extra args from JSON if provided
+    # Build extra args from JSON files/strings if provided. The file form
+    # keeps secrets out of process arguments.
     extra_args = {}
+    if args.extra_args_file:
+        extra_args_path = Path(args.extra_args_file)
+        if not extra_args_path.is_file():
+            print(
+                json.dumps(
+                    {"error": f"Extra args file not found: {args.extra_args_file}"}
+                ),
+                file=sys.stderr,
+            )
+            sys.exit(1)
+        extra_args.update(json.loads(extra_args_path.read_text()))
     if args.extra_args:
-        extra_args = json.loads(args.extra_args)
+        extra_args.update(json.loads(args.extra_args))
 
     if args.catalog_workload:
         extra_args["catalog_workload"] = args.catalog_workload
@@ -203,6 +215,10 @@ def main() -> None:
         help='Existing load generator config file to materialize',
     )
     parser_config.add_argument('--extra-args', help='Extra arguments as JSON')
+    parser_config.add_argument(
+        '--extra-args-file',
+        help='Path to a JSON file with extra arguments (safer for secrets)',
+    )
 
     # parse-results command
     parser_parse = subparsers.add_parser('parse-results', help='Parse load generator results')

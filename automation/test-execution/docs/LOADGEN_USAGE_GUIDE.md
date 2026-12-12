@@ -320,6 +320,11 @@ extra_args:
     std_dev: 800
 ```
 
+For credentials or other sensitive values, pass extra args from a `0600` JSON
+file with `--extra-args-file <path>` instead of `--extra-args`. The Ansible
+integration does this automatically so secrets stay out of process arguments
+and verbose task output.
+
 ## Configuration Object
 
 All load generators use the standardized `LoadGenConfig`:

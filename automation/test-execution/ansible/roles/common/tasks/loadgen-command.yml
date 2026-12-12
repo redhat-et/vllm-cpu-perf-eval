@@ -51,14 +51,40 @@
   when: loadgen_module_check.stat.exists
   vars:
     # Hide task output when generated config or env can contain a secret.
+    # Supplied config files are treated as sensitive too: they may contain a
+    # server API key even when no separate credential variable is set.
     loadgen_task_no_log: >-
       {{ (vllm_api_key is defined and vllm_api_key | length > 0) or
-         (hf_token is defined and hf_token | length > 0) }}
+         (hf_token is defined and hf_token | length > 0) or
+         (loadgen_config.config_file is defined) or
+         (loadgen_config.extra_args is defined and
+          (loadgen_config.extra_args.config_file_content is defined or
+           loadgen_config.extra_args.api_key is defined or
+           loadgen_config.extra_args.HF_TOKEN is defined)) }}
   block:
     - name: Build extra args JSON
       ansible.builtin.set_fact:
         loadgen_extra_args_json: "{{ loadgen_config.extra_args | default({}) | to_json }}"
       no_log: "{{ loadgen_task_no_log }}"
+
+    - name: Create protected temporary extra args file
+      ansible.builtin.tempfile:
+        state: file
+        suffix: .json
+      register: loadgen_extra_args_tempfile
+      delegate_to: localhost
+      become: false
+      changed_when: false
+      no_log: true
+
+    - name: Write extra args to the protected temporary file
+      ansible.builtin.copy:
+        content: "{{ loadgen_extra_args_json }}"
+        dest: "{{ loadgen_extra_args_tempfile.path }}"
+        mode: "0600"
+      delegate_to: localhost
+      become: false
+      no_log: true
 
     - name: Build load generator command arguments
       ansible.builtin.set_fact:
@@ -109,10 +135,9 @@
       when: loadgen_config.config_file is defined
       no_log: "{{ loadgen_task_no_log }}"
 
-    - name: Add optional extra-args argument
+    - name: Add extra-args file argument
       ansible.builtin.set_fact:
-        loadgen_cmd_args: "{{ loadgen_cmd_args + ['--extra-args', loadgen_extra_args_json] }}"
-      when: loadgen_config.extra_args is defined
+        loadgen_cmd_args: "{{ loadgen_cmd_args + ['--extra-args-file', loadgen_extra_args_tempfile.path] }}"
       no_log: "{{ loadgen_task_no_log }}"
 
     - name: Generate load generator configuration
@@ -164,6 +189,18 @@
     - name: Mark abstraction as not used
       ansible.builtin.set_fact:
         loadgen_abstraction_used: false
+
+  always:
+    - name: Remove protected temporary extra args file
+      ansible.builtin.file:
+        path: "{{ loadgen_extra_args_tempfile.path }}"
+        state: absent
+      delegate_to: localhost
+      become: false
+      no_log: true
+      when:
+        - loadgen_extra_args_tempfile is defined
+        - loadgen_extra_args_tempfile.path is defined
 
 - name: Load generator abstraction not available
   when: not loadgen_module_check.stat.exists

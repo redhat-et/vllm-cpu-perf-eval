@@ -147,6 +147,7 @@
   register: _inference_perf_config_file_content
   delegate_to: localhost
   become: false
+  no_log: true
   when:
     - inference_perf_config_file is defined
     - inference_perf_config_file | length > 0
@@ -154,6 +155,7 @@
 - name: Add existing config file content to extra args
   ansible.builtin.set_fact:
     _inference_perf_extra_args: "{{ _inference_perf_extra_args | combine({'config_file_content': (_inference_perf_config_file_content.content | b64decode)}) }}"
+  no_log: true
   when:
     - inference_perf_config_file is defined
     - inference_perf_config_file | length > 0
@@ -191,7 +193,7 @@
     dest: "{{ results_path }}/{{ item.key }}"
     mode: "0600"
   loop: "{{ loadgen_config_files | dict2items }}"
-  no_log: "{{ vllm_api_key is defined and vllm_api_key | length > 0 }}"
+  no_log: true
 
 - name: Display inference-perf configuration
   ansible.builtin.debug:
