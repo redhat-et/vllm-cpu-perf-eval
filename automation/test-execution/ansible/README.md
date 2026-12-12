@@ -197,6 +197,7 @@ Done! See sections below for advanced usage and additional playbooks.
 | Playbook | Purpose | Usage |
 |----------|---------|-------|
 | [llm-benchmark.yml](llm-benchmark.yml) | Single LLM test with manual config | `-e "core_config_name=..."` |
+| [llm-benchmark-inference-perf.yml](llm-benchmark-inference-perf.yml) | Single inference-perf test with a curated CPU workload | `-e "inference_perf_workload=reasoning" -e "core_config_name=..."` |
 | [llm-benchmark-auto.yml](llm-benchmark-auto.yml) | Single LLM test with auto core allocation | `-e "requested_cores=16"` |
 | **[llm-benchmark-concurrent-load.yml](llm-benchmark-concurrent-load.yml)** | **3-phase concurrent load testing** | `-e "base_workload=chat" -e "core_sweep_counts=[16,32]"` |
 | [llm-core-sweep.yml](llm-core-sweep.yml) | Test multiple core configs | `-e "core_config_names=[...]"` |
@@ -957,6 +958,8 @@ automation/test-execution/ansible/
 │   ├── benchmark_guidellm/          # GuideLLM benchmarks
 │   │   ├── defaults/main.yml
 │   │   └── tasks/main.yml
+│   ├── benchmark_inference_perf/    # inference-perf benchmarks
+│   │   └── tasks/main.yml
 │   ├── benchmark_embedding/         # Embedding benchmarks
 │   │   └── tasks/
 │   │       ├── main.yml
@@ -978,6 +981,7 @@ automation/test-execution/ansible/
 │           └── setup-vllm-api-key.yml
 │
 ├── llm-benchmark.yml                # LLM playbook (manual config)
+├── llm-benchmark-inference-perf.yml # inference-perf LLM playbook
 ├── llm-benchmark-auto.yml           # LLM playbook (auto-config cores)
 ├── llm-core-sweep.yml               # LLM sweep (manual configs)
 ├── llm-core-sweep-auto.yml          # LLM sweep (auto-config cores)

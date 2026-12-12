@@ -1,0 +1,161 @@
+# inference-perf Load Generation
+
+[inference-perf](https://github.com/kubernetes-sigs/inference-perf) is a
+Kubernetes SIG load generator for OpenAI-compatible inference servers. This
+repository adds it as a second LLM load generator alongside GuideLLM. It is
+not a replacement: GuideLLM remains the default for the existing concurrent
+load and core-sweep suites, while inference-perf adds multi-stage concurrency
+sweeps, conversation replay, and goodput/SLO reporting.
+
+!!! note
+    Phase 1 adds the adapter, curated CPU workloads, Ansible role, metrics
+    parsing, and tests. Trace replay, synthetic agentic workloads, embeddings,
+    rerank, and audio are deferred to a later feature PR.
+
+## When to use inference-perf
+
+Use inference-perf when you need:
+
+- A concurrency sweep with per-stage reports.
+- Multi-turn conversations with shared system prompts.
+- Goodput against TTFT/TPOT/request-latency SLOs.
+- Workload shapes aligned with the upstream Kubernetes SIG catalog.
+
+Use GuideLLM for the existing fixed-shape sweeps, rate-based profiles, and
+embedding throughput tests.
+
+## Supported workloads
+
+The Phase 1 catalog is CPU-scaled. Workload shapes come from the upstream
+inference-perf v0.7.1 catalog (Apache-2.0), with counts, context limits, and
+concurrency reduced so a test completes on a CPU socket. The exact values live
+in `automation/test-execution/shared/loadgens/inference_perf_workloads.py`.
+
+| Workload | Shape | CPU adaptation |
+| --- | --- | --- |
+| `interactive-chat` | Multi-turn chat, shared system prompt, dynamic per-conversation prompts | 10 conversations, 1–6 turns, 8K context |
+| `reasoning` | Decode-heavy single turn with long chain-of-thought output | 5 conversations, ~1K output mean, 4K output cap |
+| `batch-summarization-rag` | Prefill-heavy long-document summarization | 10 conversations, 8K input cap |
+| `batch-synthetic-data-generation` | Decode-heavy bulk generation with uniform output | 10 conversations, 4K output cap |
+
+All four use `data.type: conversation_replay` and `api.type: completion`, as in
+the upstream catalog. CPU runs disable the upstream interactive-chat simulated
+tool latency; set `tool_call_latency_sec` in `extra_args` to restore it.
+
+To run an unmodified upstream config, pass it with `--config-file` (CLI) or
+`inference_perf_config_file` (Ansible). The adapter writes it to the results
+directory unchanged.
+
+## Running with Ansible
+
+```bash
+cd automation/test-execution/ansible
+
+ansible-playbook llm-benchmark-inference-perf.yml \
+  -e "test_model=meta-llama/Llama-3.2-1B-Instruct" \
+  -e "inference_perf_workload=reasoning" \
+  -e "core_config_name=32cores-single-socket"
+```
+
+Common overrides:
+
+```bash
+# Concurrency sweep and per-stage request count
+-e "inference_perf_rate=1,2,4" \
+-e "inference_perf_num_requests_per_stage=20"
+
+# Separate load-generator socket/NUMA node
+-e "inference_perf_cpus=16-31" \
+-e "inference_perf_numa_node=0"
+
+# Existing inference-perf YAML (bypasses the curated profile)
+-e "inference_perf_config_file=./my-inference-perf.yaml"
+```
+
+The playbook starts vLLM with the matching server-side context limit from
+`ansible/inventory/group_vars/all/test-workloads.yml`, runs inference-perf in
+a container, then fetches and parses the summary metrics.
+
+## Configuration generation
+
+The shared CLI can generate the inference-perf YAML without Ansible:
+
+```bash
+cd automation/test-execution
+
+python3 -m shared.loadgens get-config inference_perf \
+  --target http://localhost:8000 \
+  --model meta-llama/Llama-3.2-1B-Instruct \
+  --workload reasoning \
+  --catalog-workload reasoning \
+  --rate "1,2,4" \
+  --max-requests 100 \
+  --extra-args '{"num_workers": 2}'
+```
+
+The JSON output includes a `config_files` object. Write each entry into the
+container's `/results` mount before starting the container. The generated
+command is:
+
+```text
+--config_file /results/inference-perf.yaml
+```
+
+Container image: `quay.io/inference-perf/inference-perf:v0.7.1`.
+
+## Metrics mapping
+
+inference-perf writes `summary_lifecycle_metrics.json` (plus per-stage and an
+optional per-request report) to the storage path. The adapter maps:
+
+| `LoadGenMetrics` field | inference-perf source |
+| --- | --- |
+| `requests_successful` | `successes.count` |
+| `requests_failed` | `failures.count` |
+| `throughput_rps` | `successes.throughput.requests_per_sec` |
+| `throughput_tps` | `successes.throughput.total_tokens_per_sec` |
+| `output_throughput_tps` | `successes.throughput.output_tokens_per_sec` |
+| `latency_mean_ms` | `successes.latency.request_latency.mean` |
+| `latency_p50_ms` | `...request_latency.median` |
+| `latency_p95_ms` | `...request_latency.p95` |
+| `latency_p99_ms` | `...request_latency.p99` |
+| `ttft_mean_ms` | `successes.latency.time_to_first_token.mean` |
+| `tpot_mean_ms` | `successes.latency.time_per_output_token.mean` |
+
+inference-perf reports latency in **seconds**; the adapter converts to
+milliseconds. Raw JSON is retained in `raw_metrics`.
+
+## Goodput and SLOs
+
+Add SLO constraints through `extra_args`:
+
+```json
+{
+  "goodput": {
+    "ttft": 2.0,
+    "tpot": 0.05,
+    "request_latency": 30.0
+  }
+}
+```
+
+Constraints are in seconds. inference-perf then emits `goodput_metrics` in the
+summary report.
+
+## Limitations
+
+- The official v0.7.1 image is `linux/amd64` only. On aarch64, build an image
+  and set `inference_perf_container_image`.
+- inference-perf is container-only in this framework. The `use_container:
+  false` path fails fast.
+- Concurrent stages are request-count based; there is no duration-based stage
+  in Phase 1. Use `num_requests_per_stage` to bound run time.
+- Per-request reports are disabled by default because they are large. Set
+  `inference_perf_per_request_report=true` when debugging.
+
+## Related documentation
+
+- [Load Generator Usage Guide](../../automation/test-execution/docs/LOADGEN_USAGE_GUIDE.md)
+- [Testing Methodology Overview](overview.md)
+- [Metrics Guide](metrics.md)
+- [upstream inference-perf configuration](https://github.com/kubernetes-sigs/inference-perf/blob/v0.7.1/docs/config.md)

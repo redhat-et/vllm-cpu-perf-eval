@@ -1,0 +1,272 @@
+---
+# Run a single inference-perf test for LLM generative models.
+#
+# inference-perf is an additional load generator alongside GuideLLM. It is
+# selected by workload name from the curated CPU catalog:
+#   interactive-chat
+#   reasoning
+#   batch-summarization-rag
+#   batch-synthetic-data-generation
+#
+# Usage:
+#   ansible-playbook llm-benchmark-inference-perf.yml \
+#     -e "test_model=meta-llama/Llama-3.2-1B-Instruct" \
+#     -e "inference_perf_workload=reasoning" \
+#     -e "core_config_name=32cores-single-socket"
+#
+# Optional overrides:
+#   -e "inference_perf_rate=1,2,4"
+#   -e "inference_perf_num_requests_per_stage=20"
+#   -e "inference_perf_cpus=16-31" -e "inference_perf_numa_node=0"
+#   -e "inference_perf_config_file=./my-inference-perf.yaml"
+
+- name: "LLM inference-perf Test - Setup"
+  hosts: localhost
+  gather_facts: false
+
+  tasks:
+    - name: Initialize test run ID and paths
+      ansible.builtin.set_fact:
+        test_run_id: "{{ lookup('pipe', 'date +%Y%m%d-%H%M%S') }}"
+        is_awx_job: "{{ lookup('env', 'AWX_JOB_ID') | length > 0 }}"
+        local_results_base: "{{ lookup('env', 'HOME') ~ '/benchmark-results' if (lookup('env', 'AWX_JOB_ID') | length > 0) else playbook_dir ~ '/../../../results/llm' }}"
+
+    - name: Validate required variables
+      ansible.builtin.assert:
+        that:
+          - test_model is defined
+          - test_model | length > 0
+          - inference_perf_workload is defined
+          - inference_perf_workload | length > 0
+          - core_config_name is defined
+          - core_config_name | length > 0
+        fail_msg: |
+          Missing required variables. Please provide:
+          -e "test_model=<model>"
+          -e "inference_perf_workload=<interactive-chat|reasoning|batch-summarization-rag|batch-synthetic-data-generation>"
+          -e "core_config_name=<config_name>"
+
+    - name: Validate inference-perf workload name
+      ansible.builtin.assert:
+        that:
+          - inference_perf_workload in [
+              'interactive-chat',
+              'reasoning',
+              'batch-summarization-rag',
+              'batch-synthetic-data-generation'
+            ]
+        fail_msg: >-
+          Invalid inference_perf_workload '{{ inference_perf_workload }}'.
+          Must be one of: interactive-chat, reasoning,
+          batch-summarization-rag, batch-synthetic-data-generation.
+
+    - name: Map inference-perf workload to the server test config key
+      ansible.builtin.set_fact:
+        # Server-side test_configs entries are prefixed to avoid colliding with
+        # the existing GuideLLM workload keys (chat, reasoning, ...).
+        vllm_workload_type: "inference_perf_{{ inference_perf_workload | replace('-', '_') }}"
+
+    - name: Get core configuration by name
+      ansible.builtin.set_fact:
+        core_configuration: "{{ core_configs | selectattr('name', 'equalto', core_config_name) | first }}"
+      failed_when: core_configuration is not defined
+
+    - name: Display test information
+      ansible.builtin.debug:
+        msg:
+          - "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+          - "LLM inference-perf Performance Test"
+          - "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+          - "Test Run ID: {{ test_run_id }}"
+          - "Model: {{ test_model }}"
+          - "Workload: {{ inference_perf_workload }} (server config: {{ vllm_workload_type }})"
+          - "Core Config: {{ core_config_name }} ({{ core_configuration.cores }} cores, TP={{ core_configuration.tensor_parallel }})"
+          - "DUT: {{ groups['dut'][0] }} ({{ hostvars[groups['dut'][0]]['ansible_host'] }})"
+          - "Load Generator: {{ groups['load_generator'][0] }} ({{ hostvars[groups['load_generator'][0]]['ansible_host'] }})"
+          - "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+
+# ==============================================================================
+# PHASE 1: Start vLLM Server on DUT
+# ==============================================================================
+
+- name: "Phase 1 - Start vLLM Server on DUT"
+  hosts: dut
+  become: true
+  vars:
+    workload_type: "{{ hostvars['localhost']['vllm_workload_type'] }}"
+    core_configuration: "{{ hostvars['localhost']['core_configuration'] }}"
+
+  roles:
+    - role: vllm_server
+
+# ==============================================================================
+# PHASE 2: Health Check - Wait for vLLM
+# ==============================================================================
+
+- name: "Phase 2 - Wait for vLLM Server to be Ready"
+  ansible.builtin.import_playbook: health-check.yml
+
+# ==============================================================================
+# PHASE 3: Run inference-perf Benchmark
+# ==============================================================================
+
+- name: "Phase 3 - Run inference-perf Benchmark"
+  hosts: load_generator
+  become: true
+  vars:
+    test_run_id: "{{ hostvars['localhost']['test_run_id'] }}"
+    workload_type: "{{ hostvars['localhost']['inference_perf_workload'] }}"
+    core_configuration: "{{ hostvars['localhost']['core_configuration'] }}"
+
+  roles:
+    - role: hf_token
+      tasks_from: setup-optional
+    - role: benchmark_inference_perf
+
+# ==============================================================================
+# PHASE 4: Collect Results and Logs
+# ==============================================================================
+
+- name: "Phase 4 - Fetch Test Results"
+  hosts: load_generator
+  gather_facts: false
+  vars:
+    test_run_id: "{{ hostvars['localhost']['test_run_id'] }}"
+    workload_type: "{{ hostvars['localhost']['inference_perf_workload'] }}"
+    core_configuration: "{{ hostvars['localhost']['core_configuration'] }}"
+
+  tasks:
+    - name: Tag results with metadata
+      ansible.builtin.copy:
+        content: |
+          {
+            "test_run_id": "{{ test_run_id }}",
+            "config_type": "manual",
+            "loadgen": "inference_perf",
+            "inference_perf_version": "{{ hostvars['localhost']['inference_perf_version'] | default('0.7.1') }}",
+            "inference_perf_container_image": "{{ benchmark_tool.inference_perf.container_image }}",
+            "inference_perf_workload": "{{ workload_type }}",
+            "core_config_name": "{{ core_configuration.name }}",
+            "core_count": {{ core_configuration.cores }},
+            "cpuset_cpus": "{{ core_configuration.cpuset_cpus }}",
+            "cpuset_mems": "{{ core_configuration.cpuset_mems }}",
+            "tensor_parallel": {{ core_configuration.tensor_parallel }},
+            "omp_num_threads": {{ core_configuration.omp_num_threads | default(None) | to_json }},
+            "omp_threads_bind": {{ core_configuration.omp_threads_bind | default(None) | to_json }},
+            "model": "{{ test_model }}",
+            "loadgen_cpuset_cpus": "{{ inference_perf_cpus | default(benchmark_tool.inference_perf.cpuset_cpus) }}",
+            "loadgen_cpuset_mems": "{{ inference_perf_numa_node | default(benchmark_tool.inference_perf.cpuset_mems) }}",
+            "vllm_container_image": "{{ container_runtime.image }}",
+            "sut_boundary": "model_engine",
+            "ietf_methodology_version": "draft-gaikwad-llm-benchmarking-methodology-00",
+            "tokenizer": "{{ test_model }}",
+            "tokenizer_source": "huggingface",
+            "streaming_protocol": "sse",
+            "random_seed": 42,
+            "timestamp": "{{ lookup('pipe', 'date -Iseconds') }}",
+            "test_duration": "{{ test_duration_string | default('unknown') }}",
+            "test_duration_seconds": {{ test_duration_seconds | default('null') }}
+          }
+        dest: "{{ bench_config.results_dir }}/{{ test_model | replace('/', '__') }}/{{ workload_type }}-{{ test_run_id }}/{{ core_configuration.name }}/test-metadata.json"
+
+    - name: Ensure local results directory exists
+      ansible.builtin.file:
+        path: "{{ hostvars['localhost']['local_results_base'] }}/{{ test_model | replace('/', '__') }}/{{ workload_type }}-{{ test_run_id }}/{{ core_configuration.name }}"
+        state: directory
+        mode: "0755"
+      delegate_to: localhost
+
+    - name: Fetch results to local machine
+      ansible.posix.synchronize:
+        src: "{{ bench_config.results_dir }}/{{ test_model | replace('/', '__') }}/{{ workload_type }}-{{ test_run_id }}/{{ core_configuration.name }}/"
+        dest: "{{ hostvars['localhost']['local_results_base'] }}/{{ test_model | replace('/', '__') }}/{{ workload_type }}-{{ test_run_id }}/{{ core_configuration.name }}/"
+        mode: pull
+        recursive: true
+
+    - name: Parse inference-perf summary metrics
+      ansible.builtin.command:
+        cmd: >-
+          python3 -m shared.loadgens parse-results inference_perf
+          {{ hostvars['localhost']['local_results_base'] }}/{{ test_model | replace('/', '__') }}/{{ workload_type }}-{{ test_run_id }}/{{ core_configuration.name }}/
+      args:
+        chdir: "{{ playbook_dir }}/.."
+      register: inference_perf_metrics
+      delegate_to: localhost
+      changed_when: false
+      failed_when: false
+
+    - name: Save parsed inference-perf metrics
+      ansible.builtin.copy:
+        content: "{{ inference_perf_metrics.stdout }}"
+        dest: "{{ hostvars['localhost']['local_results_base'] }}/{{ test_model | replace('/', '__') }}/{{ workload_type }}-{{ test_run_id }}/{{ core_configuration.name }}/inference-perf-metrics.json"
+        mode: "0644"
+      delegate_to: localhost
+      when: inference_perf_metrics.stdout is defined
+
+    - name: Display parsed metrics
+      ansible.builtin.debug:
+        msg: "{{ inference_perf_metrics.stdout_lines | default([]) }}"
+      when: show_results | default(false) | bool
+
+- name: "Phase 4 - Collect Logs from DUT"
+  hosts: dut
+  become: true
+  vars:
+    test_run_id: "{{ hostvars['localhost']['test_run_id'] }}"
+    workload_type: "{{ hostvars['localhost']['inference_perf_workload'] }}"
+    vllm_workload_type: "{{ hostvars['localhost']['vllm_workload_type'] }}"
+    core_configuration: "{{ hostvars['localhost']['core_configuration'] }}"
+
+  roles:
+    - role: results_collector
+      vars:
+        log_collection_dest: "{{ hostvars['localhost']['local_results_base'] }}/{{ test_model | replace('/', '__') }}/{{ workload_type }}-{{ test_run_id }}/{{ core_configuration.name }}/"
+        # Must match the journald tag set by vllm_server (prefixed key).
+        journald_identifier: "vllm-{{ vllm_workload_type }}-{{ core_configuration.cores }}c-tp{{ core_configuration.tensor_parallel }}"
+        log_filename_prefix: "vllm-server"
+        journald_time_range: "1 hour ago"
+
+# ==============================================================================
+# PHASE 5: Cleanup (Optional)
+# ==============================================================================
+
+- name: "Phase 5 - Cleanup (if requested)"
+  hosts: dut
+  become: true
+  vars:
+    cleanup: "{{ cleanup_after_test | default(false) }}"
+
+  tasks:
+    - name: Stop vLLM container
+      containers.podman.podman_container:
+        name: "{{ vllm_container_name }}"
+        state: stopped
+      when:
+        - cleanup | bool
+        - vllm_server.container_runtime == 'podman'
+
+    - name: Display cleanup status
+      ansible.builtin.debug:
+        msg: "vLLM server {{ 'stopped' if cleanup else 'still running - use cleanup_after_test=true to stop' }}"
+
+# ==============================================================================
+# SUMMARY
+# ==============================================================================
+
+- name: "Test Summary"
+  hosts: localhost
+  gather_facts: false
+
+  tasks:
+    - name: Display test summary
+      ansible.builtin.debug:
+        msg:
+          - "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+          - "✓ LLM inference-perf Test Complete!"
+          - "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+          - "Model: {{ test_model }}"
+          - "Workload: {{ inference_perf_workload }}"
+          - "Core Config: {{ core_config_name }}"
+          - "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+          - "Results: {{ hostvars['localhost']['local_results_base'] }}/{{ test_model | replace('/', '__') }}/{{ inference_perf_workload }}-{{ test_run_id }}/"
+          - "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"

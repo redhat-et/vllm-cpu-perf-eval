@@ -4,6 +4,7 @@ Integration tests for load generator abstraction layer.
 Tests the public API of the load generator abstraction:
 - Registry and factory functions
 - GuideLLM implementation
+- inference-perf implementation
 - vLLM bench implementation
 - MTEB implementation
 - Configuration generation
@@ -15,6 +16,7 @@ import tempfile
 from pathlib import Path
 
 import pytest
+import yaml
 
 from shared.loadgens import (
     get_loadgen,
@@ -23,6 +25,11 @@ from shared.loadgens import (
     LoadGenMetrics,
 )
 from shared.loadgens.guidellm_loadgen import GuideLLMLoadGen
+from shared.loadgens.inference_perf_loadgen import InferencePerfLoadGen
+from shared.loadgens.inference_perf_workloads import (
+    WORKLOAD_PROFILES,
+    canonical_workload,
+)
 from shared.loadgens.vllm_bench_loadgen import VLLMBenchLoadGen
 from shared.loadgens.mteb_loadgen import MTEBLoadGen
 
@@ -36,6 +43,7 @@ class TestLoadGenRegistry:
         assert isinstance(loadgens, list)
         # Check for required load generators without asserting exact count
         assert "guidellm" in loadgens
+        assert "inference_perf" in loadgens
         assert "vllm_bench" in loadgens
         assert "mteb" in loadgens
 
@@ -50,6 +58,12 @@ class TestLoadGenRegistry:
         loadgen = get_loadgen("vllm_bench")
         assert isinstance(loadgen, VLLMBenchLoadGen)
         assert loadgen.name == "vllm_bench"
+
+    def test_get_loadgen_inference_perf(self):
+        """Test getting inference-perf load generator."""
+        loadgen = get_loadgen("inference_perf")
+        assert isinstance(loadgen, InferencePerfLoadGen)
+        assert loadgen.name == "inference_perf"
 
     def test_get_loadgen_mteb(self):
         """Test getting MTEB load generator."""
@@ -542,6 +556,230 @@ class TestMTEBLoadGen:
         for preset in ["quick", "standard", "comprehensive"]:
             config.extra_args = {"task_preset": preset}
             loadgen.validate_config(config)  # Should not raise
+
+    def test_get_output_format(self, loadgen):
+        """Test output format."""
+        assert loadgen.get_output_format() == "json"
+
+
+class TestInferencePerfLoadGen:
+    """Test inference-perf load generator implementation."""
+
+    @pytest.fixture
+    def loadgen(self):
+        return InferencePerfLoadGen()
+
+    @pytest.fixture
+    def config(self):
+        return LoadGenConfig(
+            target_url="http://localhost:8000",
+            model="TinyLlama/TinyLlama-1.1B-Chat-v1.0",
+            workload_type="reasoning",
+            max_requests=100,
+            max_seconds=300,
+            rate="1,2",
+            output_path="/results",
+            extra_args={
+                "catalog_workload": "reasoning",
+                "num_workers": 2,
+            },
+        )
+
+    def test_name_and_version(self, loadgen):
+        """Test load generator name and version."""
+        assert loadgen.name == "inference_perf"
+        assert loadgen.version == "0.7.1"
+
+    def test_get_container_image(self, loadgen):
+        """Test container image generation."""
+        assert loadgen.get_container_image() == (
+            "quay.io/inference-perf/inference-perf:v0.7.1"
+        )
+
+    def test_get_command(self, loadgen, config):
+        """Test command generation."""
+        cmd = loadgen.get_command(config)
+        assert cmd == ["--config_file", "/results/inference-perf.yaml"]
+
+    def test_get_config_files(self, loadgen, config):
+        """Test YAML config generation."""
+        files = loadgen.get_config_files(config)
+        assert list(files) == ["inference-perf.yaml"]
+
+        parsed = yaml.safe_load(files["inference-perf.yaml"])
+        assert parsed["load"]["type"] == "concurrent"
+        assert parsed["load"]["num_workers"] == 2
+        assert [stage["concurrency_level"] for stage in parsed["load"]["stages"]] == [
+            1,
+            2,
+        ]
+        assert parsed["api"]["streaming"] is True
+        assert parsed["server"]["type"] == "vllm"
+        assert parsed["server"]["base_url"] == "http://localhost:8000"
+        assert parsed["server"]["ignore_eos"] is True
+        assert parsed["data"]["type"] == "conversation_replay"
+        replay = parsed["data"]["conversation_replay"]
+        assert replay["num_conversations"] == 5
+        assert replay["max_model_len"] == 8192
+        assert parsed["report"]["request_lifecycle"]["per_request"] is False
+        assert parsed["storage"]["local_storage"]["path"] == "/results"
+        assert parsed["tokenizer"]["pretrained_model_name_or_path"] == (
+            "TinyLlama/TinyLlama-1.1B-Chat-v1.0"
+        )
+
+    def test_config_files_all_catalog_workloads(self, loadgen):
+        """Test every curated workload produces a valid config file."""
+        for workload in WORKLOAD_PROFILES:
+            config = LoadGenConfig(
+                target_url="http://localhost:8000",
+                model="test-model",
+                workload_type=workload,
+                max_requests=100,
+                max_seconds=300,
+                extra_args={"catalog_workload": workload},
+            )
+            files = loadgen.get_config_files(config)
+            parsed = yaml.safe_load(files["inference-perf.yaml"])
+            assert parsed["data"]["type"] == "conversation_replay"
+            assert parsed["data"]["conversation_replay"]["num_conversations"] > 0
+            assert parsed["load"]["stages"]
+
+    def test_config_file_override(self, loadgen, config):
+        """Test an explicit config file passes through unchanged."""
+        config.extra_args["config_file_content"] = "load:\n  type: concurrent\n"
+        files = loadgen.get_config_files(config)
+        assert files["inference-perf.yaml"] == "load:\n  type: concurrent\n"
+
+    def test_conversation_pool_covers_concurrency(self, loadgen, config):
+        """Test the conversation pool grows to the widest concurrency level."""
+        config.extra_args["concurrency_levels"] = [1, 8, 16]
+        files = loadgen.get_config_files(config)
+        parsed = yaml.safe_load(files["inference-perf.yaml"])
+        replay = parsed["data"]["conversation_replay"]
+        assert replay["num_conversations"] == 16
+
+    def test_catalog_alias(self, loadgen):
+        """Test workload aliases resolve to canonical profiles."""
+        assert canonical_workload("rag") == "batch-summarization-rag"
+        assert canonical_workload("batch_generation") == (
+            "batch-synthetic-data-generation"
+        )
+
+    def test_supports_workload(self, loadgen):
+        """Test workload support."""
+        assert loadgen.supports_workload("interactive-chat") is True
+        assert loadgen.supports_workload("reasoning") is True
+        assert loadgen.supports_workload("batch-summarization-rag") is True
+        assert loadgen.supports_workload(
+            "batch-synthetic-data-generation"
+        ) is True
+        assert loadgen.supports_workload("chat") is True
+        assert loadgen.supports_workload("embedding") is False
+        assert loadgen.supports_workload("invalid") is False
+
+    def test_validate_config_valid(self, loadgen, config):
+        """Test configuration validation with valid config."""
+        loadgen.validate_config(config)
+
+    def test_validate_config_missing_target(self, loadgen, config):
+        """Test configuration validation with missing target."""
+        config.target_url = ""
+        with pytest.raises(ValueError) as exc_info:
+            loadgen.validate_config(config)
+        assert "target_url is required" in str(exc_info.value)
+
+    def test_validate_config_missing_model(self, loadgen, config):
+        """Test configuration validation with missing model."""
+        config.model = ""
+        with pytest.raises(ValueError) as exc_info:
+            loadgen.validate_config(config)
+        assert "model is required" in str(exc_info.value)
+
+    def test_validate_config_invalid_workload(self, loadgen, config):
+        """Test configuration validation with an unknown workload."""
+        config.workload_type = "invalid"
+        config.extra_args = {}
+        with pytest.raises(ValueError) as exc_info:
+            loadgen.validate_config(config)
+        assert "Unknown inference-perf workload" in str(exc_info.value)
+
+    def test_validate_config_rejects_offline_batch(self, loadgen, config):
+        """Test offline_batch mode is rejected."""
+        config.mode = "offline_batch"
+        with pytest.raises(ValueError) as exc_info:
+            loadgen.validate_config(config)
+        assert "offline_batch" in str(exc_info.value)
+
+    def test_parse_results_file(self, loadgen):
+        """Test parsing a summary_lifecycle_metrics.json file."""
+        results_data = {
+            "load_summary": {"count": 30},
+            "successes": {
+                "count": 28,
+                "latency": {
+                    "request_latency": {
+                        "mean": 1.5,
+                        "median": 1.2,
+                        "p95": 2.5,
+                        "p99": 3.0,
+                    },
+                    "time_to_first_token": {"mean": 0.4},
+                    "time_per_output_token": {"mean": 0.02},
+                },
+                "throughput": {
+                    "requests_per_sec": 2.0,
+                    "total_tokens_per_sec": 500.0,
+                    "output_tokens_per_sec": 350.0,
+                },
+            },
+            "failures": {"count": 2},
+        }
+
+        with tempfile.NamedTemporaryFile(
+            mode="w", suffix=".json", delete=False
+        ) as f:
+            json.dump(results_data, f)
+            results_path = f.name
+
+        try:
+            metrics = loadgen.parse_results(results_path)
+            assert metrics.requests_successful == 28
+            assert metrics.requests_failed == 2
+            assert metrics.requests_total == 30
+            assert metrics.throughput_rps == 2.0
+            assert metrics.throughput_tps == 500.0
+            assert metrics.output_throughput_tps == 350.0
+            assert metrics.latency_mean_ms == 1500.0
+            assert metrics.latency_p50_ms == 1200.0
+            assert metrics.latency_p95_ms == 2500.0
+            assert metrics.latency_p99_ms == 3000.0
+            assert metrics.ttft_mean_ms == 400.0
+            assert metrics.tpot_mean_ms == 20.0
+            assert metrics.duration_seconds == 15.0
+        finally:
+            Path(results_path).unlink()
+
+    def test_parse_results_directory(self, loadgen, tmp_path):
+        """Test parsing a results directory."""
+        results_data = {
+            "successes": {
+                "count": 10,
+                "throughput": {"requests_per_sec": 1.0},
+            },
+            "failures": {"count": 0},
+        }
+        (tmp_path / "summary_lifecycle_metrics.json").write_text(
+            json.dumps(results_data)
+        )
+        metrics = loadgen.parse_results(str(tmp_path))
+        assert metrics.requests_successful == 10
+        assert metrics.throughput_rps == 1.0
+
+    def test_parse_results_missing(self, loadgen, tmp_path):
+        """Test parsing a missing results path returns empty metrics."""
+        metrics = loadgen.parse_results(str(tmp_path / "missing.json"))
+        assert metrics.requests_total == 0
+        assert metrics.raw_metrics == {}
 
     def test_get_output_format(self, loadgen):
         """Test output format."""

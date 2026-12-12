@@ -33,6 +33,7 @@ for the complete file tree and role-based guides.
 | methodology/metrics.md | Complete |
 | methodology/reporting.md | Complete |
 | methodology/testing-phases.md | Complete |
+| methodology/inference-perf.md | Complete |
 | ansible/test-execution.md | Complete |
 | dashboards-quickstart.md | Complete |
 | mlflow.md | Complete |

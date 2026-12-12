@@ -93,6 +93,53 @@ benchmark_tool:
     exclude_throughput_result: false
 
   # ============================================================================
+  # inference-perf Configuration
+  # ============================================================================
+  # Kubernetes SIG inference-perf: multi-stage load generation with
+  # conversation replay, SLO/goodput reporting, and per-stage metrics.
+  # Used by llm-benchmark-inference-perf.yml.
+  inference_perf:
+    # Execution mode: containerized or host-based
+    use_container: true
+
+    # Official inference-perf container. Note: the v0.7.1 image is
+    # linux/amd64 only. On aarch64, build/publish an image and override
+    # INFERENCE_PERF_CONTAINER_IMAGE.
+    container_image: "{{ lookup('env', 'INFERENCE_PERF_CONTAINER_IMAGE') | default('quay.io/inference-perf/inference-perf:v0.7.1', true) }}"
+
+    # CPU allocation for the load generator. For socket separation, point
+    # these at a different NUMA node than the DUT.
+    cpuset_cpus: "{{ inference_perf_cpus | default('16-31') }}"
+    cpuset_mems: "{{ inference_perf_numa_node | default('0') }}"
+
+    # The workload is selected by the playbook via
+    # -e "inference_perf_workload=<name>"; the role rejects a conflicting
+    # inference_perf_catalog_workload override.
+
+    # Concurrency levels to sweep. Override with -e '{"inference_perf_rate": "1,2,4,8"}'.
+    rate: [1, 2, 4, 8]
+
+    # Worker processes. Keep at 1 for small CPU systems; raise for larger
+    # load-generator cpusets.
+    num_workers: 1
+
+    # Per-stage request count. Leave empty to use the profile default (which
+    # is already CPU-scaled). Set explicitly to run longer stages.
+    num_requests_per_stage: null
+
+    # Total stage budget used to derive per-stage counts when
+    # num_requests_per_stage is null.
+    max_requests: 1000
+    max_seconds: 600
+
+    # Per-request timeout and overall safety timeout.
+    request_timeout: 1800
+    wait_timeout_seconds: "{{ inference_perf_wait_timeout_seconds | default(3600) }}"
+
+    # Per-request reports are large. Enable only for debugging.
+    per_request_report: false
+
+  # ============================================================================
   # vllm bench serve Configuration
   # ============================================================================
   vllm_bench:

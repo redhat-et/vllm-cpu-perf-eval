@@ -191,3 +191,21 @@ class LoadGenerator(ABC):
             Output format string
         """
         return "json"
+
+    def get_config_files(self, config: LoadGenConfig) -> Dict[str, str]:
+        """Return config files that must be materialized before execution.
+
+        Most load generators are configured entirely through CLI arguments or
+        environment variables and do not need this hook. Config-file-based
+        load generators (for example inference-perf) return a mapping of
+        filename to file content. The caller is responsible for writing those
+        files to the load generator's output directory before starting the
+        container.
+
+        Args:
+            config: Load generator configuration
+
+        Returns:
+            Mapping of relative filename to file content. Defaults to empty.
+        """
+        return {}

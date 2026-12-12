@@ -14,7 +14,7 @@
 #
 # What it tests:
 #   1. loadgen-command.yml task works on remote deployments
-#   2. All three load generators generate valid configurations
+#   2. All supported load generators generate valid configurations
 #   3. Environment variables are correctly set
 #   4. Container images are correctly specified
 #   5. Commands are properly generated
@@ -34,7 +34,7 @@
           - "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
           - "Load Generator Abstraction Validation"
           - "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-          - "Testing: GuideLLM, vLLM bench, MTEB"
+          - "Testing: GuideLLM, inference-perf, vLLM bench, MTEB"
           - "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 
     # ========================================================================
@@ -68,9 +68,9 @@
           - loadgen_output_format is defined
           - loadgen_output_format == "json"
           - loadgen_image is search("guidellm")
-          - loadgen_env.GUIDELLM_TARGET is defined
-          - loadgen_env.GUIDELLM_MODEL is defined
-          - loadgen_env.GUIDELLM_PROFILE == "sweep"
+          - "'run' in loadgen_cmd"
+          - loadgen_cmd | join(' ') is search("kind=openai_http")
+          - loadgen_cmd | join(' ') is search("kind=sweep")
         success_msg: "✓ GuideLLM configuration validated"
         fail_msg: "✗ GuideLLM configuration validation failed"
 
@@ -80,6 +80,7 @@
           - "GuideLLM Configuration:"
           - "  Image: {{ loadgen_image }}"
           - "  Output Format: {{ loadgen_output_format }}"
+          - "  Command: {{ loadgen_cmd | join(' ') }}"
           - "  Env Vars: {{ loadgen_env.keys() | list | length }} variables set"
 
     # ========================================================================
@@ -176,6 +177,54 @@
           - "  Task Preset: {{ loadgen_env.MTEB_TASK_PRESET }}"
 
     # ========================================================================
+    # Test 4: inference-perf Load Generator
+    # ========================================================================
+    - name: "Test 4: Generate inference-perf configuration"
+      ansible.builtin.include_role:
+        name: common
+        tasks_from: loadgen-command
+      vars:
+        loadgen_name: "inference_perf"
+        loadgen_config:
+          target_url: "{{ test_target }}"
+          model: "{{ test_model }}"
+          workload_type: "reasoning"
+          max_requests: 100
+          max_seconds: 300
+          rate: "1,2"
+          output_path: "/results"
+          catalog_workload: "reasoning"
+          extra_args:
+            num_workers: 2
+
+    - name: "Test 4: Validate inference-perf configuration"
+      ansible.builtin.assert:
+        that:
+          - loadgen_abstraction_used is defined
+          - loadgen_abstraction_used | bool
+          - loadgen_cmd is defined
+          - loadgen_env is defined
+          - loadgen_image is defined
+          - loadgen_output_format == "json"
+          - loadgen_image is search("inference-perf")
+          - "'--config_file' in loadgen_cmd"
+          - loadgen_config_files is defined
+          - loadgen_config_files['inference-perf.yaml'] is defined
+          - loadgen_config_files['inference-perf.yaml'] is search("conversation_replay")
+          - loadgen_config_files['inference-perf.yaml'] is search("num_conversations")
+        success_msg: "✓ inference-perf configuration validated"
+        fail_msg: "✗ inference-perf configuration validation failed"
+
+    - name: "Test 4: Display inference-perf results"
+      ansible.builtin.debug:
+        msg:
+          - "inference-perf Configuration:"
+          - "  Image: {{ loadgen_image }}"
+          - "  Command: {{ loadgen_cmd | join(' ') }}"
+          - "  Config Files: {{ loadgen_config_files.keys() | list }}"
+          - "  Output Format: {{ loadgen_output_format }}"
+
+    # ========================================================================
     # Summary
     # ========================================================================
     - name: Display validation summary
@@ -184,8 +233,9 @@
           - "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
           - "✓ Load Generator Abstraction Validation PASSED"
           - "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-          - "All three load generators working correctly:"
-          - "  ✓ GuideLLM - environment variable configuration"
+          - "All four load generators working correctly:"
+          - "  ✓ GuideLLM - structured CLI command generation"
+          - "  ✓ inference-perf - YAML config generation"
           - "  ✓ vLLM bench - CLI command generation"
           - "  ✓ MTEB - environment variable configuration"
           - ""
