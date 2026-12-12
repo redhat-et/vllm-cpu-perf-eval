@@ -325,6 +325,12 @@ file with `--extra-args-file <path>` instead of `--extra-args`. The Ansible
 integration does this automatically so secrets stay out of process arguments
 and verbose task output.
 
+> **Warning:** `get-config` writes `HF_TOKEN` values into `env` and any
+> `server.api_key` into `config_files`. Treat its stdout as sensitive: redirect
+> it to a `0600` file (for example, `umask 077; get-config ... > config.json`)
+> and avoid printing it in terminal history or CI logs. Protect the
+> `--extra-args-file` input the same way.
+
 ## Configuration Object
 
 All load generators use the standardized `LoadGenConfig`:

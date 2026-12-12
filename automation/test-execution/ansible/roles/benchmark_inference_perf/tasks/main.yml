@@ -107,7 +107,6 @@
     path: "{{ results_path }}"
     state: directory
     mode: "0777"
-    recurse: true
 
 - name: Build inference-perf extra args
   ansible.builtin.set_fact:
