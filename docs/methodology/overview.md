@@ -215,6 +215,8 @@ for status and planned tests**
   approach for all suites
 - **[Offline Batch Testing](offline-batch.md)** - Methodology for offline
   batch benchmarking with `vllm bench throughput`
+- **[Kubernetes/OpenShift Integration](kubernetes-integration.md)** - Phased
+  plan for native pod-based execution
 - **[Metrics Guide](metrics.md)** - Definitions of all measured metrics
 - **[Test Reporting](reporting.md)** - Test report structure and formats
 - **[Manual Sweep Testing](manual-sweep.md)** - Detailed manual testing
