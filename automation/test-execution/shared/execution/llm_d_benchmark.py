@@ -566,7 +566,10 @@ def main(argv: Optional[list[str]] = None) -> int:
     except (ValueError, RuntimeError, subprocess.CalledProcessError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
-    print(f"results: {result}")
+    if cfg.dry_run:
+        print(f"workspace: {result}")
+    else:
+        print(f"results: {result}")
     return 0
 
 
