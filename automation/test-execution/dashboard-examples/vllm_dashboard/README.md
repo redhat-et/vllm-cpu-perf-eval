@@ -13,6 +13,7 @@ Comprehensive performance analysis dashboard for vLLM CPU benchmarks.
 - 📊 **Embedding Metrics** - Embedding model performance analysis
 - 📦 **Offline Batch** - vLLM bench throughput results
 - 🚀 **inference-perf** - Multi-stage inference-perf results
+- 📈 **BR0.2 Benchmark Reports** - Standardized llm-d-benchmark reports
 - 🎧 **Audio Metrics** - Audio-specific performance (ASR models)
 
 **Navigation**: Use the sidebar to switch between views
@@ -80,6 +81,10 @@ For detailed instructions, see [CSV_IMPORT_GUIDE.md](../CSV_IMPORT_GUIDE.md)
 
 ### 📊 Client Metrics (LLM)
 
+> **Transitional**: new `llm-d-benchmark` runs emit BR0.2 reports; use the
+> 📈 BR0.2 page and llm-d-prism for those. This page remains for existing
+> GuideLLM results during the migration.
+
 **Source**: GuideLLM benchmark results (`benchmarks.json`) or uploaded CSV files
 
 **Metric Families**:
@@ -114,10 +119,42 @@ Percentile definition: Pxx = the value below which xx% of data points fall
 - **P99 > Mean**: Some fast requests pulled up the average
 - **Narrow spread (P99 ≈ P50)**: Consistent per-request throughput
 
+### 📈 BR0.2 Benchmark Reports
+
+**Source**: Standardized `benchmark_report_v0.2*` files emitted by
+`llm-d-benchmark` for every harness (inference-perf, GuideLLM, ...).
+
+The viewer scans the configured root recursively, so it can point directly at
+an `llm-d-benchmark` workspace or at `results/llm`.
+
+**Metrics**:
+- Requests/s, input/output/total tokens/s
+- TTFT, TPOT, request latency (mean/P50/P95/P99)
+- Successful, failed, and incomplete requests
+- Harness, model, namespace, stage, and run identifiers
+
+**Features**:
+- Harness, model, namespace, and run filters
+- Throughput, latency, outcome, and percentile charts
+- Optional **llm-d-prism** link (`VLLM_DASHBOARD_PRISM_URL`)
+- Reads both inference-perf and GuideLLM report dialects
+
+> **Migration note**: generic LLM exploration is moving to **llm-d-prism**.
+> This page is a bridge so BR0.2 runs remain visible in the existing
+> dashboard. The GuideLLM Client Metrics and inference-perf pages are marked
+> transitional and remain for existing results.
+>
+> Set the report root with the sidebar, `VLLM_DASHBOARD_BR_V0_2_RESULTS_DIR`,
+> or `results/llm`. Set the Prism URL with the sidebar or
+> `VLLM_DASHBOARD_PRISM_URL`.
+
 ### 🚀 inference-perf
 
 **Source**: `summary_lifecycle_metrics.json` and `test-metadata.json` from the
 inference-perf load generator.
+
+> **Transitional**: inference-perf runs executed through `llm-d-benchmark`
+> emit BR0.2 reports; use the 📈 BR0.2 page and llm-d-prism for those.
 
 **Metrics**:
 - Requests/s, input/output/total tokens/s
@@ -233,6 +270,14 @@ pkill -f "streamlit.*8501"
 Default: `../../../../../results/llm` (relative to pages directory)
 
 Change in sidebar of any dashboard view.
+
+### BR0.2 Reports
+
+Default: `results/llm` (the loader scans it recursively).
+
+Override with the sidebar, `VLLM_DASHBOARD_BR_V0_2_RESULTS_DIR`, or point it
+at an `llm-d-benchmark` workspace. Set `VLLM_DASHBOARD_PRISM_URL` to show the
+**Open in llm-d-prism** link.
 
 ### Filters
 

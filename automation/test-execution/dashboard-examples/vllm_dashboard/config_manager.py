@@ -22,6 +22,11 @@ _LEGACY_LM_EVAL_RESULTS_DIRS = {
     "../../../../../results/lm-eval",
     "results/lm-eval",
 }
+_LEGACY_BR_V0_2_RESULTS_DIRS = {
+    "../../../../results/llm",
+    "../../../../../results/llm",
+    "results/llm",
+}
 
 
 def _dashboard_dir() -> Path:
@@ -44,6 +49,16 @@ def default_audio_results_dir() -> str:
 
 def default_lm_eval_results_dir() -> str:
     return str(_repo_root() / "results" / "lm-eval")
+
+
+def default_br_v0_2_results_dir() -> str:
+    """Default root for llm-d-benchmark BR0.2 reports.
+
+    BR0.2 reports are written into the llm-d-benchmark workspace, but copying
+    or symlinking them under ``results/llm`` lets one viewer handle both the
+    legacy summaries and the new reports.
+    """
+    return str(_repo_root() / "results" / "llm")
 
 
 def resolve_results_path(path: str) -> str:
@@ -80,6 +95,7 @@ class DashboardConfig:
         self.config['Paths'] = {
             'results_directory': default_llm_results_dir(),
             'audio_results_directory': default_audio_results_dir(),
+            'br_v0_2_results_directory': default_br_v0_2_results_dir(),
         }
         self._save_config()
 
@@ -193,6 +209,36 @@ class DashboardConfig:
             self.config['Paths'] = {}
 
         self.config['Paths']['lm_eval_results_directory'] = (
+            resolve_results_path(path)
+        )
+        self._save_config()
+
+    def get_br_v0_2_results_directory(self):
+        """Get configured BR0.2 results directory path."""
+        env_path = os.getenv('VLLM_DASHBOARD_BR_V0_2_RESULTS_DIR')
+        if env_path:
+            return resolve_results_path(env_path)
+
+        if 'Paths' in self.config:
+            stored = self.config['Paths'].get(
+                'br_v0_2_results_directory',
+                default_br_v0_2_results_dir(),
+            )
+        else:
+            stored = default_br_v0_2_results_dir()
+
+        return self._normalize_results_path(
+            stored,
+            _LEGACY_BR_V0_2_RESULTS_DIRS,
+            default_br_v0_2_results_dir(),
+        )
+
+    def set_br_v0_2_results_directory(self, path: str):
+        """Set and persist BR0.2 results directory path."""
+        if 'Paths' not in self.config:
+            self.config['Paths'] = {}
+
+        self.config['Paths']['br_v0_2_results_directory'] = (
             resolve_results_path(path)
         )
         self._save_config()

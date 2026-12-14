@@ -11,3 +11,4 @@ rules:
 ignore:
   - bin/*
   - vendor/*
+  - automation/test-execution/dashboard-examples/vllm_dashboard/tests/fixtures/*

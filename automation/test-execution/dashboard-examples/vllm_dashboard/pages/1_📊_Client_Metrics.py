@@ -1210,6 +1210,13 @@ def render_dashboard():
     # Header
     st.title("🚀 vLLM CPU Performance Dashboard")
     st.markdown("Comprehensive analysis of vLLM CPU inference performance")
+    st.info(
+        "**Transitional view.** New LLM benchmark runs executed through "
+        "`llm-d-benchmark` emit BR0.2 reports — see **📈 BR0.2 Benchmark "
+        "Reports** and **llm-d-prism**. This GuideLLM page remains for "
+        "existing results and is a candidate for retirement once migration "
+        "completes."
+    )
 
     # Sidebar configuration
     st.sidebar.header("Configuration")

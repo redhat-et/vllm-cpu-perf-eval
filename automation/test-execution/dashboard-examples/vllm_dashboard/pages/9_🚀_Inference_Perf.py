@@ -22,6 +22,12 @@ st.markdown(
     "Multi-stage concurrency, conversation replay, and goodput/SLO runs "
     "from the Kubernetes SIG inference-perf load generator."
 )
+st.info(
+    "**Transitional view.** inference-perf runs executed through "
+    "`llm-d-benchmark` emit BR0.2 reports — see **📈 BR0.2 Benchmark "
+    "Reports** and **llm-d-prism**. This page remains for existing "
+    "`summary_lifecycle_metrics.json` results during the migration."
+)
 
 config = DashboardConfig()
 results_dir = config.get_results_directory()

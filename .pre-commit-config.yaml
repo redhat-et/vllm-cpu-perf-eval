@@ -27,6 +27,9 @@ repos:
     rev: v1.38.0
     hooks:
       - id: yamllint
+        # Captured benchmark reports are verbatim harness output, not
+        # hand-authored YAML; style rules do not apply.
+        exclude: ^automation/test-execution/dashboard-examples/vllm_dashboard/tests/fixtures/
   - repo: https://github.com/DavidAnson/markdownlint-cli2
     rev: v0.24.2
     hooks:

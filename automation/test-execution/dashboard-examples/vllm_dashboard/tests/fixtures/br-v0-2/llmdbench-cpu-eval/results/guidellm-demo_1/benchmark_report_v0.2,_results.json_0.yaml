@@ -1,0 +1,393 @@
+kind: benchmark-report
+results:
+  request_performance:
+    aggregate:
+      latency:
+        inter_token_latency:
+          max: 191.26662148369684
+          mean: 178.29740101201133
+          min: 165.28771473811224
+          mode: 174.96856053670248
+          p0p1: 165.28771473811224
+          p1: 165.28771473811224
+          p10: 169.8323737743289
+          p25: 172.33793125596156
+          p5: 168.86688338385687
+          p50: 176.6709804534912
+          p75: 183.4680755933126
+          p90: 188.6671332062268
+          p95: 190.58356376794669
+          p99: 191.26662148369684
+          p99p9: 191.26662148369684
+          stddev: 7.272737838064273
+          units: ms/token
+        normalized_time_per_output_token:
+          max: 195.11128821462955
+          mean: 182.19296657933597
+          min: 166.73735852511425
+          mode: 177.2886041092546
+          p0p1: 166.73735852511425
+          p1: 166.73735852511425
+          p10: 174.33798104001764
+          p25: 177.2886041092546
+          p5: 172.67838250035825
+          p50: 181.21303753419355
+          p75: 188.27699360094573
+          p90: 190.98975196961433
+          p95: 194.47765661322552
+          p99: 195.11128821462955
+          p99p9: 195.11128821462955
+          stddev: 7.314317690569521
+          units: ms/token
+        request_latency:
+          max: 12.942815780639648
+          mean: 9.804299411319551
+          min: 7.7407920360565186
+          mode: 7.7407920360565186
+          p0p1: 7.7407920360565186
+          p1: 7.7407920360565186
+          p10: 7.973759651184082
+          p25: 8.547111511230469
+          p5: 7.943658828735352
+          p50: 9.937808513641357
+          p75: 10.848783016204834
+          p90: 11.537327527999878
+          p95: 11.842162132263184
+          p99: 12.942815780639648
+          p99p9: 12.942815780639648
+          stddev: 1.440788335474465
+          units: s
+        time_to_first_token:
+          max: 562.842607498169
+          mean: 387.9159291585286
+          min: 235.63003540039062
+          mode: 235.63003540039062
+          p0p1: 235.63003540039062
+          p1: 235.63003540039062
+          p10: 247.89905548095703
+          p25: 338.53721618652344
+          p5: 242.11883544921875
+          p50: 344.3317413330078
+          p75: 442.45219230651855
+          p90: 528.7430286407471
+          p95: 534.0161323547363
+          p99: 562.842607498169
+          p99p9: 562.842607498169
+          stddev: 90.61897696217356
+          units: ms
+      requests:
+        failures: 0
+        incomplete: 10
+        input_length:
+          max: 66.0
+          mean: 47.904761904761905
+          min: 35.0
+          mode: 42.0
+          p0p1: 35.0
+          p1: 35.0
+          p10: 42.0
+          p25: 43.0
+          p5: 39.0
+          p50: 45.0
+          p75: 53.0
+          p90: 58.0
+          p95: 58.0
+          p99: 66.0
+          p99p9: 66.0
+          stddev: 7.386633758123113
+          units: count
+        output_length:
+          max: 73.0
+          mean: 53.809523809523796
+          min: 44.0
+          mode: 57.0
+          p0p1: 44.0
+          p1: 44.0
+          p10: 45.0
+          p25: 47.0
+          p5: 44.0
+          p50: 53.0
+          p75: 60.0
+          p90: 62.0
+          p95: 63.0
+          p99: 73.0
+          p99p9: 73.0
+          stddev: 7.6508265822909785
+          units: count
+        total: 31
+      throughput:
+        output_token_rate:
+          max: 3264.049805447471
+          mean: 37.666666666666664
+          min: 0.0
+          mode: 6.050047023661845
+          p0p1: 0.0
+          p1: 4.687991720046362
+          p10: 11.546985722859393
+          p25: 15.861317941919413
+          p5: 6.050047023661845
+          p50: 26.122969606377676
+          p75: 44.691571656899306
+          p90: 74.53890172383153
+          p95: 104.57728929083004
+          p99: 209.28616336510154
+          p99p9: 446.3832124472207
+          stddev: 43.77268176020582
+          units: tokens/s
+        request_rate:
+          max: 5.044771810982709
+          mean: 0.7000000000000001
+          min: 0.0
+          mode: 0.20330385043349924
+          p0p1: 0.0
+          p1: 0.0
+          p10: 0.0
+          p25: 0.20330385043349924
+          p5: 0.0
+          p50: 0.4991678758173668
+          p75: 0.8715770119834192
+          p90: 1.3343953001129891
+          p95: 2.2364110816428164
+          p99: 3.958791532915334
+          p99p9: 5.044771810982709
+          stddev: 0.719007442628941
+          units: queries/s
+        total_token_rate:
+          max: 12017.400848531599
+          mean: 71.2
+          min: 0.0
+          mode: 6.050047023661845
+          p0p1: 0.0
+          p1: 4.687991720046362
+          p10: 11.546985722859393
+          p25: 15.981662682442344
+          p5: 6.050064477415595
+          p50: 27.399708537182196
+          p75: 47.307737423866456
+          p90: 85.82972267999607
+          p95: 133.5068586933834
+          p99: 918.1272055304981
+          p99p9: 5676.829984383134
+          stddev: 336.00399359477564
+          units: tokens/s
+run:
+  cid: 7c2aaae5-97dd-5d6f-90d9-7f5d28d54e13
+  description: guidellm-1797258647-g77lsg
+  eid: fc1a3bc4-9b65-516b-9d6d-6ba00d85ee5b
+  pid: 14c7edab-1761-4eab-9427-f2b2b4701a4c
+  time:
+    duration: PT30.0S
+    end: '2026-12-14T14:31:39Z'
+    start: '2026-12-14T14:31:09Z'
+  uid: f34c4501-ed9a-4af3-96c2-1f7714365dff
+  user: namespace=llmdbench-cpu-eval
+scenario:
+  load:
+    metadata:
+      cfg_id: 4aa323a9bebbb485b5361dfbcdc8b433402444a5a7529a9147f4a9b017e8ea05
+      schema_version: 0.0.1
+    native:
+      args:
+        workload: sanity_random.yaml
+      config:
+        benchmarks:
+        - null
+        metadata:
+          labels: {}
+        spec:
+          backend:
+            api_key: null
+            api_routes:
+              /health: health
+              /pooling: pooling
+              /v1/audio/transcriptions: v1/audio/transcriptions
+              /v1/audio/translations: v1/audio/translations
+              /v1/chat/completions: v1/chat/completions
+              /v1/completions: v1/completions
+              /v1/embeddings: v1/embeddings
+              /v1/models: v1/models
+              /v1/responses: v1/responses
+            extras: null
+            follow_redirects: true
+            http2: true
+            kind: openai_http
+            max_tokens: null
+            model: facebook/opt-125m
+            multiturn_reasoning: false
+            request_format: /v1/completions
+            server_history: false
+            stream: true
+            target: http://172.30.240.72:80
+            timeout: null
+            timeout_connect: 5.0
+            tool_call_missing_behavior: error_stop
+            validate_backend: true
+            verify: false
+          constraints:
+          - kind: max_duration
+            seconds: 30
+            stopping_scope: current
+          data:
+          - branches: []
+            delay: null
+            delay_max: null
+            delay_min: null
+            delay_stdev: null
+            first_output_tokens: null
+            first_output_tokens_max: null
+            first_output_tokens_min: null
+            first_output_tokens_stdev: null
+            first_prompt_tokens: null
+            first_prompt_tokens_max: null
+            first_prompt_tokens_min: null
+            first_prompt_tokens_stdev: null
+            kind: synthetic_text
+            load_kwargs: {}
+            output_tokens: 50
+            output_tokens_max: 100
+            output_tokens_min: 10
+            output_tokens_stdev: 10
+            prefix_buckets: null
+            prompt_tokens: 50
+            prompt_tokens_max: 100
+            prompt_tokens_min: 10
+            prompt_tokens_stdev: 10
+            server_tool_call_turns: []
+            tool_call_turns: []
+            tool_response_tokens: null
+            tool_response_tokens_max: null
+            tool_response_tokens_min: null
+            tool_response_tokens_stdev: null
+            tools: null
+            turns: 1
+          data_column_mapper:
+            column_mappings: null
+            kind: generative_column_mapper
+          data_finalizer:
+            kind: generative
+            tool_call_mode: client
+          data_loader:
+            kind: pytorch
+            num_workers: 1
+            prefetch_factor: 4096
+            samples: -1
+            shuffle: false
+          data_preprocessors:
+          - audio_kwargs: {}
+            image_kwargs: {}
+            kind: encode_media
+            video_kwargs: {}
+          metrics:
+            confidence: 0.95
+            kind: generative
+            prefer_response_metrics: true
+            sample_size: null
+            slo: null
+            warnings:
+            - code: generation_delay_ttft
+              enabled: true
+              metric:
+                name: generation_delay
+                scale: 1.0
+                statistic: mean
+              note: This means that the benchmark was likely bottlenecked by the data
+                generation.
+              relative_to:
+                name: time_to_first_token_ms.total
+                scale: 0.001
+                statistic: mean
+              threshold: 0.01
+              when: null
+            - code: root_late
+              enabled: true
+              metric:
+                name: root_dispatch_delay
+                scale: 1.0
+                statistic: p95
+              note: This means that conversations were loaded late.
+              relative_to: null
+              threshold: 0.2
+              when: null
+            - code: dataset_incomplete
+              enabled: true
+              metric:
+                name: dataset_incomplete
+                scale: 1.0
+                statistic: mean
+              note: The trace dataset was not fully loaded. This could result in late
+                arrivals of trace conversations.
+              relative_to: null
+              threshold: 0.0
+              when:
+                equals: trace
+                name: strategy_type
+          outputs:
+          - kind: json
+            path: /requests/guidellm-1797258647-g77lsg_1/results.json
+          profile:
+            cooldown:
+              mode: prefer_duration
+              percent: null
+              value: null
+            kind: constant
+            max_concurrency: null
+            rampup_duration: 0.0
+            rate:
+            - 1.0
+            warmup:
+              mode: prefer_duration
+              percent: null
+              value: null
+          seed:
+            kind: static
+            value: 42
+          tokenizer:
+            kind: huggingface_auto
+            load_kwargs: {}
+            model: null
+    standardized:
+      input_seq_len:
+        distribution: gaussian
+        max: 100
+        min: 10
+        std_dev: 10.0
+        value: 50
+      output_seq_len:
+        distribution: gaussian
+        max: 100
+        min: 10
+        std_dev: 10.0
+        value: 50
+      parallelism: 1
+      rate_qps: 1.0
+      source: random
+      stage: 0
+      tool: guidellm
+      tool_version: v0.8.1
+  stack:
+  - metadata:
+      cfg_id: 16c0d563b61c6a0a42e93b5b09a5994db4ab86017d1944d93c85c2dd9f95e420
+      label: ''
+      schema_version: 0.0.1
+    native:
+      args: {}
+      envars: {}
+    standardized:
+      accelerator:
+        count: 1
+        model: ''
+        parallelism:
+          dp: 1
+          dp_local: 1
+          ep: 1
+          pp: 1
+          tp: 1
+          workers: 1
+      kind: inference_engine
+      model:
+        name: facebook/opt-125m
+      replicas: 1
+      role: replica
+      tool: ''
+      tool_version: '//:'
+version: 0.2.1

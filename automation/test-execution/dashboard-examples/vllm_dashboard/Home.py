@@ -53,6 +53,7 @@ vLLM CPU benchmark results:
 📊 **Embedding Metrics** - Embedding model performance (vLLM bench serve)
 📦 **Offline Batch** - Batch processing performance (vLLM bench throughput)
 🚀 **inference-perf** - Multi-stage concurrency, replay, and goodput metrics
+📈 **BR0.2 Benchmark Reports** - Standardized llm-d-benchmark reports (Prism bridge)
 🎧 **Audio Metrics** - Audio-specific performance for ASR models
 🔍 **CVE VLoc** - Vulnerability localization quality (VLoc Bench agent loop)
 🎯 **LM Eval** - Accuracy benchmarks (hellaswag, arc, winogrande, …) from the lm-eval suite
@@ -81,6 +82,9 @@ with col1:
     - Platform comparison
     - Configurable X-axis
     - CSV data export
+
+    ⚠️ **Transitional**: new `llm-d-benchmark` runs emit BR0.2 reports;
+    use 📈 BR0.2 / Prism for those.
     """)
 
 with col2:
@@ -209,6 +213,44 @@ with col8:
     - Model/workload/core comparison
     - Run details and raw summary paths
     - Works alongside the GuideLLM client dashboard
+
+    ⚠️ **Transitional**: `llm-d-benchmark` runs emit BR0.2 reports;
+    use 📈 BR0.2 / Prism for those.
+    """)
+
+col9, col10 = st.columns(2)
+
+with col9:
+    st.markdown("### 📈 BR0.2 Reports")
+    st.info("""
+    **What**: Standardized `benchmark_report_v0.2` files from
+    `llm-d-benchmark` harnesses (inference-perf, GuideLLM, ...)
+
+    **Metrics**:
+    - Requests/s and input/output/total tokens/s
+    - TTFT, TPOT, request-latency percentiles
+    - Successful, failed, and incomplete requests
+    - Harness/model/namespace/run breakdown
+
+    **Features**:
+    - Recursively reads llm-d-benchmark workspaces
+    - Transition bridge while generic LLM views move to
+      **llm-d-prism**
+    - One-click Prism link when a deployment URL is configured
+    """)
+
+with col10:
+    st.markdown("### 🧭 Migration status")
+    st.warning("""
+    The framework is migrating its LLM execution to a wrapper around
+    **llm-d-benchmark** on the long-lived `migration/llm-d-benchmark`
+    branch. During the transition:
+
+    - **GuideLLM Client Metrics** and **inference-perf** stay available
+      for existing results.
+    - New runs should use `llm-d-benchmark` + BR0.2 + **llm-d-prism**.
+    - MTEB, CVE, audio, and CPU-specific comparisons remain in this
+      dashboard until their migration is verified.
     """)
 
 st.markdown("---")
@@ -382,6 +424,12 @@ with tab3:
     - 🛡️ Phase B true-negative / false-positive rates
     - 📊 Upstream GPU leaderboard comparison
     - ⚡ Tasks/hour throughput
+
+    **BR0.2 Dashboard adds:**
+    - 📈 Standardized llm-d-benchmark reports across harnesses
+    - 🔗 Direct link to llm-d-prism
+    - 🧪 Side-by-side comparison during the execution migration
+    - 🏷️ Harness, model, namespace, and run filters
 
     **Analysis Workflow:**
     - LLM (Online): Start with Client Metrics, then Server Metrics
