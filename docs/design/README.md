@@ -4,6 +4,12 @@
 This directory contains design documents and presentation slide decks
 for the vLLM CPU performance evaluation project.
 
+## Design and Planning Documents
+
+| File | Description |
+|------|-------------|
+| [kubernetes-integration.md](kubernetes-integration.md) | Phased Kubernetes/OpenShift integration plan |
+
 ## Available Decks
 
 | File | Description |
