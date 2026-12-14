@@ -251,6 +251,25 @@ Expected result:
 The Mac podman machine is arm64 and cannot run the amd64-only image without
 slow emulation; use an amd64 host or a local arm64 image build for this test.
 
+Local arm64 build:
+
+```bash
+podman build -t localhost/inference-perf:0.7.1-arm64 - <<'EOF'
+FROM python:3.12-slim
+RUN pip install --no-cache-dir inference-perf==0.7.1
+WORKDIR /workspace
+ENTRYPOINT ["inference-perf"]
+EOF
+```
+
+Then set `inference_perf_container_image=localhost/inference-perf:0.7.1-arm64`.
+The upstream multi-arch build proposal is
+[kubernetes-sigs/inference-perf#1202](https://github.com/kubernetes-sigs/inference-perf/pull/1202).
+
+The official `quay.io/inference-perf/inference-perf:v0.7.1` image is
+`linux/amd64` only. The Ansible role fails fast on `aarch64`/`arm64` unless
+the image is overridden with an arm64 build.
+
 ## Phasing and milestones
 
 | Phase | Content | Exit criteria |
