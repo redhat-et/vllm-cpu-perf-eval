@@ -108,6 +108,10 @@ Kubernetes/OpenShift specifics discovered during the spike:
    `nfs-storage` (RWX), and `localblock`. RWO is sufficient for a single
    server pod; use RWX or S3 when multiple load-generator pods need shared
    results.
+8. **inference-perf image architecture:** the official v0.7.1 image is
+   `linux/amd64` only. On arm64 nodes, build a local arm64 image or wait for
+   the upstream multi-arch proposal
+   ([kubernetes-sigs/inference-perf#1202](https://github.com/kubernetes-sigs/inference-perf/pull/1202)).
 
 ### Minimal manifest patterns
 
