@@ -42,6 +42,11 @@ shared/loadgens/
 ### inference-perf
 **Purpose**: Multi-stage concurrency sweeps, conversation replay, goodput/SLO reporting
 **Container**: `quay.io/inference-perf/inference-perf:v0.7.1`
+**Architecture**: `linux/amd64` only in v0.7.1. On arm64, build a local arm64
+image and set `inference_perf_container_image`; see the
+[inference-perf methodology](../../../docs/methodology/inference-perf.md#image-architecture).
+Upstream multi-arch proposal:
+[kubernetes-sigs/inference-perf#1202](https://github.com/kubernetes-sigs/inference-perf/pull/1202).
 **Workloads** (curated CPU catalog):
 `interactive-chat`, `reasoning`, `batch-summarization-rag`,
 `batch-synthetic-data-generation`

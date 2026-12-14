@@ -142,10 +142,35 @@ Add SLO constraints through `extra_args`:
 Constraints are in seconds. inference-perf then emits `goodput_metrics` in the
 summary report.
 
+## Image architecture
+
+The official `quay.io/inference-perf/inference-perf:v0.7.1` image is
+**`linux/amd64` only**. The Ansible role fails fast on `aarch64`/`arm64`
+unless `inference_perf_container_image` points at an arm64 build. The adapter
+and CLI themselves are architecture-independent.
+
+Build a local arm64 image from the same Python package:
+
+```bash
+podman build -t localhost/inference-perf:0.7.1-arm64 - <<'EOF'
+FROM python:3.12-slim
+RUN pip install --no-cache-dir inference-perf==0.7.1
+WORKDIR /workspace
+ENTRYPOINT ["inference-perf"]
+EOF
+```
+
+Then set:
+
+```bash
+-e "inference_perf_container_image=localhost/inference-perf:0.7.1-arm64"
+```
+
+An upstream multi-arch build proposal is tracked in
+[kubernetes-sigs/inference-perf#1202](https://github.com/kubernetes-sigs/inference-perf/pull/1202).
+
 ## Limitations
 
-- The official v0.7.1 image is `linux/amd64` only. On aarch64, build an image
-  and set `inference_perf_container_image`.
 - inference-perf is container-only in this framework. The `use_container:
   false` path fails fast.
 - Concurrent stages are request-count based; there is no duration-based stage
