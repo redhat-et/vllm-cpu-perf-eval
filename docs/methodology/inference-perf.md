@@ -168,13 +168,13 @@ server serving `TinyLlama/TinyLlama-1.1B-Chat-v1.0`:
   `inference-perf --config_file ...` explicitly. This is required for podman,
   Kubernetes, and OpenShift Job containers.
 
-See [Kubernetes/OpenShift integration](kubernetes-integration.md) for the
-phased plan to run the full framework natively in a cluster.
+See [Kubernetes/OpenShift integration](https://github.com/redhat-et/vllm-cpu-perf-eval/blob/main/docs/design/kubernetes-integration.md)
+for the phased plan to run the full framework natively in a cluster.
 
 ## Related documentation
 
 - [Load Generator Usage Guide](../../automation/test-execution/docs/LOADGEN_USAGE_GUIDE.md)
 - [Testing Methodology Overview](overview.md)
 - [Metrics Guide](metrics.md)
-- [Kubernetes/OpenShift Integration](kubernetes-integration.md)
+- [Kubernetes/OpenShift Integration](https://github.com/redhat-et/vllm-cpu-perf-eval/blob/main/docs/design/kubernetes-integration.md)
 - [upstream inference-perf configuration](https://github.com/kubernetes-sigs/inference-perf/blob/v0.7.1/docs/config.md)
