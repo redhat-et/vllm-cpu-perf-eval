@@ -72,6 +72,7 @@ def test_build_command_maps_optional_backend_settings():
         _vars(
             llmdbenchmark_reuse_dut=True,
             llmdbenchmark_teardown=True,
+            llmdbenchmark_harness="guidellm",
             llmdbenchmark_namespace="bench",
             llmdbenchmark_hardware="Intel Xeon",
             llmdbenchmark_machine_type="fp1.example.com",
@@ -86,6 +87,7 @@ def test_build_command_maps_optional_backend_settings():
     assert "--reuse-dut" in command
     assert "--teardown" in command
     assert "--dry-run" in command
+    assert _option(command, "--harness") == "guidellm"
     assert _option(command, "--namespace") == "bench"
     assert _option(command, "--hardware") == "Intel Xeon"
     assert _option(command, "--machine-type") == "fp1.example.com"

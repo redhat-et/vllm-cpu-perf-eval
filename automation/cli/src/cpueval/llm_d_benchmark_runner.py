@@ -110,6 +110,7 @@ def build_command(
     ]
 
     optional = (
+        ("harness", "LLMDBENCHMARK_HARNESS", "--harness"),
         ("namespace", "LLMDBENCHMARK_NAMESPACE", "--namespace"),
         ("storage_class", "LLMDBENCHMARK_STORAGE_CLASS", "--storage-class"),
         ("service_account", "LLMDBENCHMARK_SERVICE_ACCOUNT", "--service-account"),
