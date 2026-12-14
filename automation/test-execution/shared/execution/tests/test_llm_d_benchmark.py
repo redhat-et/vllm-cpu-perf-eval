@@ -1,0 +1,258 @@
+"""Tests for the llm-d-benchmark execution wrapper."""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
+
+TEST_EXECUTION = Path(__file__).resolve().parents[3]
+if str(TEST_EXECUTION) not in sys.path:
+    sys.path.insert(0, str(TEST_EXECUTION))
+
+from shared.execution import llm_d_benchmark as backend  # noqa: E402
+
+
+def _cfg(tmp_path: Path, **overrides) -> backend.LlmDBenchmarkConfig:
+    repo = tmp_path / "llmdbenchmark"
+    repo.mkdir(exist_ok=True)
+    values = {
+        "model": "facebook/opt-125m",
+        "dut_node": "fp1.example.com",
+        "harness_node": "fp2.example.com",
+        "workload": "chat",
+        "cores": 16,
+        "workspace": tmp_path / "workspace",
+        "results_dir": tmp_path / "results",
+        "llmdbenchmark_repo": repo,
+        "hardware": "Intel(R) Xeon(R) 6767P",
+        "machine_type": "fp1.example.com",
+        "dry_run": True,
+    }
+    values.update(overrides)
+    return backend.LlmDBenchmarkConfig(**values)
+
+
+def _cluster_config(cfg):
+    return cfg.workspace / "cluster-config.yaml"
+
+
+def _profile(cfg):
+    return cfg.workspace / "profile-inference-perf.yaml"
+
+
+def test_cluster_config_pins_nodes_and_resources(tmp_path):
+    cfg = _cfg(tmp_path)
+    config = backend.build_cluster_config(cfg)
+
+    standalone = config["standalone"]
+    harness = config["harness"]
+    assert standalone["nodeSelector"]["kubernetes.io/hostname"] == (
+        "fp1.example.com"
+    )
+    assert harness["nodeSelector"]["kubernetes.io/hostname"] == (
+        "fp2.example.com"
+    )
+    assert standalone["resources"]["limits"]["cpu"] == "16"
+    assert standalone["resources"]["requests"]["cpu"] == "16"
+    assert harness["resources"]["cpu"] == "16"
+    assert harness["serviceAccount"] == "anyuid-sa"
+    assert config["dataAccess"]["serviceAccount"] == "anyuid-sa"
+    assert config["vllmCommon"]["cacheMountPath"] == ""
+
+
+def test_profile_uses_llm_d_placeholders_and_concurrency(tmp_path):
+    cfg = _cfg(tmp_path)
+    profile_text = backend.build_inference_perf_profile(cfg)
+
+    assert "REPLACE_ENV_LLMDBENCH_HARNESS_STACK_ENDPOINT_URL" in profile_text
+    assert "REPLACE_ENV_LLMDBENCH_DEPLOY_CURRENT_MODEL" in profile_text
+
+    profile = yaml.safe_load(profile_text)
+    assert profile["load"]["type"] == "concurrent"
+    assert [
+        stage["concurrency_level"] for stage in profile["load"]["stages"]
+    ] == [1, 2]
+    assert profile["server"]["type"] == "vllm"
+
+
+def test_commands_skip_standup_when_reusing_dut(tmp_path):
+    cfg = _cfg(tmp_path, reuse_dut=True)
+    cfg.workspace.mkdir()
+    commands = backend.build_commands(cfg, _profile(cfg), _cluster_config(cfg))
+
+    assert len(commands) == 1
+    command = commands[0]
+    assert "run" in command
+    assert "standup" not in command
+    assert "-l" in command
+    assert "inference-perf" in command
+    assert "--workload-file-path" in command
+
+
+def test_commands_include_standup_and_teardown(tmp_path):
+    cfg = _cfg(
+        tmp_path,
+        reuse_dut=False,
+        teardown=True,
+    )
+    cfg.workspace.mkdir()
+    commands = backend.build_commands(cfg, _profile(cfg), _cluster_config(cfg))
+
+    assert len(commands) == 3
+    assert "standup" in commands[0]
+    assert "-m" in commands[0]
+    assert "facebook/opt-125m" in commands[0]
+    assert "--no-monitoring" in commands[0]
+    assert "run" in commands[1]
+    assert "teardown" in commands[2]
+
+
+def test_validate_rejects_same_nodes(tmp_path):
+    cfg = _cfg(tmp_path, harness_node="fp1.example.com")
+    with pytest.raises(ValueError, match="must differ"):
+        cfg.validate()
+
+
+def test_validate_rejects_missing_repo_for_real_runs(tmp_path):
+    cfg = _cfg(
+        tmp_path,
+        llmdbenchmark_repo=None,
+        dry_run=False,
+    )
+    with pytest.raises(ValueError, match="llmdbenchmark_repo is required"):
+        cfg.validate()
+
+
+def test_validate_rejects_unsupported_harness(tmp_path):
+    cfg = _cfg(tmp_path, harness="vllm-benchmark")
+    with pytest.raises(ValueError, match="not wired yet"):
+        cfg.validate()
+
+
+def test_dry_run_writes_inputs_and_prints_commands(tmp_path, capsys):
+    cfg = _cfg(tmp_path)
+    workspace = backend.run(cfg)
+
+    assert workspace == cfg.workspace
+    assert _profile(cfg).is_file()
+    assert _cluster_config(cfg).is_file()
+
+    output = capsys.readouterr().out
+    assert "profile:" in output
+    assert "cluster-config:" in output
+    assert " run " in output
+    assert "--reuse-dut" not in output
+
+
+def test_copy_results_writes_metadata(tmp_path):
+    cfg = _cfg(tmp_path)
+    run_dir = tmp_path / "workspace" / "results" / "inference-perf-demo_1"
+    run_dir.mkdir(parents=True)
+    (run_dir / "benchmark_report_v0.2_test.yaml").write_text(
+        "kind: benchmark-report\n"
+    )
+    (run_dir / "run_metadata.yaml").write_text("harness_name: inference-perf\n")
+
+    destination = backend._copy_results(cfg, [run_dir])
+
+    assert (
+        destination / run_dir.name / "benchmark_report_v0.2_test.yaml"
+    ).is_file()
+    metadata = yaml.safe_load((destination / "test-metadata.json").read_text())
+    assert metadata["execution_backend"] == "llm-d-benchmark"
+    assert metadata["model"] == "facebook/opt-125m"
+    assert metadata["core_count"] == 16
+    assert metadata["dut_node"] == "fp1.example.com"
+    assert metadata["harness_node"] == "fp2.example.com"
+
+
+def test_normalize_results_fills_hardware_and_tpot(tmp_path):
+    cfg = _cfg(tmp_path)
+    destination = tmp_path / "results" / "run"
+    destination.mkdir(parents=True)
+    report = {
+        "version": "0.2.1",
+        "run": {
+            "description": "demo",
+            "eid": "experiment-1",
+            "uid": "stage-0",
+            "user": "namespace=llmdbench-cpu-eval",
+        },
+        "scenario": {
+            "load": {"standardized": {"tool": "guidellm"}},
+            "stack": [
+                {
+                    "metadata": {},
+                    "standardized": {
+                        "kind": "inference_engine",
+                        "replicas": 1,
+                        "model": {"name": "facebook/opt-125m"},
+                        "accelerator": {"model": "", "count": 1},
+                    },
+                }
+            ],
+        },
+        "results": {
+            "request_performance": {
+                "aggregate": {
+                    "latency": {
+                        "inter_token_latency": {
+                            "mean": 100.0,
+                            "p50": 101.0,
+                            "units": "ms/token",
+                        }
+                    }
+                }
+            }
+        },
+    }
+    report_path = destination / "benchmark_report_v0.2_test.yaml"
+    report_path.write_text(yaml.safe_dump(report, sort_keys=False))
+
+    backend._normalize_results(cfg, destination)
+
+    normalized = yaml.safe_load(report_path.read_text())
+    standardized = normalized["scenario"]["stack"][0]["standardized"]
+    assert standardized["accelerator"]["model"] == (
+        "Intel(R) Xeon(R) 6767P"
+    )
+    assert standardized["machine_type"] == "fp1.example.com"
+    latency = normalized["results"]["request_performance"]["aggregate"][
+        "latency"
+    ]
+    assert latency["time_per_output_token"]["mean"] == 100.0
+
+
+def test_main_dry_run_returns_zero(tmp_path, capsys):
+    repo = tmp_path / "llmdbenchmark"
+    repo.mkdir()
+    workspace = tmp_path / "workspace"
+    exit_code = backend.main(
+        [
+            "--model",
+            "facebook/opt-125m",
+            "--dut-node",
+            "fp1.example.com",
+            "--harness-node",
+            "fp2.example.com",
+            "--workload",
+            "chat",
+            "--cores",
+            "16",
+            "--reuse-dut",
+            "--llmdbenchmark-repo",
+            str(repo),
+            "--workspace",
+            str(workspace),
+            "--dry-run",
+        ]
+    )
+
+    assert exit_code == 0
+    assert workspace.is_dir()
+    output = capsys.readouterr().out
+    assert "workspace:" in output
+    assert " run " in output
