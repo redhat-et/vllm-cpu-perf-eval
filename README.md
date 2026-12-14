@@ -99,6 +99,13 @@ On the control machine, `./cpueval install` installs Ansible, Galaxy collections
 and shell completion. See [Getting Started](docs/getting-started.md) for
 control-machine and DUT setup.
 
+## Kubernetes and OpenShift
+
+The default workflow uses Ansible and podman over SSH. Native pod-based
+execution on Kubernetes/OpenShift is planned; see the
+[Kubernetes/OpenShift integration plan](docs/methodology/kubernetes-integration.md)
+for the phased design and current status.
+
 ## Contributing
 
 1. Fork the repository and create a feature branch
