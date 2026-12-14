@@ -18,7 +18,8 @@ result layouts are reused. The host-based path remains the default.
 ## Goals
 
 - Run the vLLM server as a Kubernetes `Deployment` + `Service`.
-- Run GuideLLM and inference-perf as Kubernetes `Job` resources.
+- Run **both GuideLLM and inference-perf** as Kubernetes `Job` resources from
+  the first release, using one generic load-generator Job renderer.
 - Reuse `shared/backends` and `shared/loadgens` for commands and configs.
 - Store models and results on persistent volumes.
 - Keep credentials in Kubernetes `Secret` objects and out of logs and argv.
@@ -33,6 +34,8 @@ result layouts are reused. The host-based path remains the default.
 - Multi-cluster scheduling, autoscaling, or queueing.
 - GPU scheduling and GPU-specific tuning.
 - Replacing the Ansible host workflow.
+- Running podman inside Kubernetes pods. The Kubernetes path uses native
+  `Deployment` and `Job` resources, not nested podman.
 - A hosted service or UI.
 
 ## Target architecture
@@ -161,12 +164,43 @@ containers:
         mountPath: /results
 ```
 
+## Load generator support
+
+Both load generators are first-class in the Kubernetes backend. The Job
+renderer consumes the existing `LoadGenerator` interface, so adding a future
+load generator does not require a new Kubernetes-specific implementation.
+
+| Load generator | Kubernetes resource | Input | Output |
+| --- | --- | --- | --- |
+| GuideLLM | `Job` | CLI arguments and environment variables | `benchmarks.json` |
+| inference-perf | `Job` | YAML `ConfigMap` | `summary_lifecycle_metrics.json` |
+
+Shared pieces:
+
+- the same vLLM `Deployment` + `Service`,
+- the same model cache PVC and results PVC,
+- the same `test-metadata.json` layout,
+- the same results parser and dashboard data model.
+
+The generic renderer calls:
+
+- `get_command()` for CLI arguments,
+- `get_env_vars()` for environment variables,
+- `get_config_files()` for `ConfigMap` content,
+- `get_container_image()` for the image,
+- `parse_results()` for the normalized metrics.
+
+The upstream inference-perf Helm chart already provides `Job`, `ConfigMap`, and
+`Secret` templates that can be reused. The GuideLLM Job uses the same Job
+skeleton with CLI arguments instead of a config file.
+
 ## Phased plan
 
 ### Phase 1: Minimum viable Kubernetes backend
 
-Goal: run a single vLLM server and one load-generator Job in an existing
-namespace, using a tiny model for smoke validation.
+Goal: run a single vLLM server and either a GuideLLM or inference-perf Job in
+an existing namespace, using a tiny model for smoke validation. Both load
+generators must work before Phase 1 is considered complete.
 
 Deliverables:
 
@@ -176,8 +210,8 @@ Deliverables:
   - vLLM `Deployment` + `Service`,
   - model cache PVC,
   - results PVC,
-  - GuideLLM `Job`,
-  - inference-perf `Job` with a config `ConfigMap`,
+  - a generic load-generator `Job` for GuideLLM **and** inference-perf,
+  - a config `ConfigMap` for inference-perf,
   - optional HF/API key `Secret` references.
 - Readiness and completion handling:
   - wait for `/health` before starting the load generator,
@@ -192,18 +226,22 @@ Implementation tasks:
 2. Add manifest builders that consume `BackendConfig` and `LoadGenConfig`.
 3. Add a thin `kubectl` / Kubernetes client wrapper for apply, wait, logs, and
    cleanup.
-4. Add CLI flags such as `--kubeconfig`, `--namespace`, `--context`, and
+4. Add a generic load-generator Job renderer used by both GuideLLM and
+   inference-perf.
+5. Add CLI flags such as `--kubeconfig`, `--namespace`, `--context`, and
    `--keep-resources`.
-5. Wire the existing loadgen config-file hook (`get_config_files`) into a
+6. Wire the existing loadgen config-file hook (`get_config_files`) into a
    Kubernetes `ConfigMap`.
-6. Add a results-collection helper (PVC reader pod or an uploader sidecar).
-7. Add tests and docs.
+7. Add a results-collection helper (PVC reader pod or an uploader sidecar).
+8. Add tests and docs.
 
 Acceptance criteria:
 
 - In a fresh namespace, a GuideLLM run against a tiny vLLM server succeeds.
 - In a fresh namespace, an inference-perf run with an adapter-generated config
   succeeds, and the parsed metrics are written to the standard results layout.
+- Both load generators use the same server deployment and results layout, and
+  can be selected without changing the server manifests.
 - No credentials appear in ConfigMaps, container arguments, pod logs, or
   verbose CLI output.
 - Switching back to the host path requires no changes to workload configs.
