@@ -6,11 +6,13 @@ Comprehensive performance analysis dashboard for vLLM CPU benchmarks.
 
 **Single URL Access**: All dashboards accessible from `http://localhost:8501`
 
-**Five Views**:
+**Multiple Views**:
 - 🏠 **Home** - Overview, quick start, system status
 - 📊 **Client Metrics** - GuideLLM LLM performance analysis
 - 🖥️ **Server Metrics** - vLLM server-side metrics
 - 📊 **Embedding Metrics** - Embedding model performance analysis
+- 📦 **Offline Batch** - vLLM bench throughput results
+- 🚀 **inference-perf** - Multi-stage inference-perf results
 - 🎧 **Audio Metrics** - Audio-specific performance (ASR models)
 
 **Navigation**: Use the sidebar to switch between views
@@ -111,6 +113,23 @@ Percentile definition: Pxx = the value below which xx% of data points fall
 - Example: Throughput P99 = 100 tok/s means only 1% of requests exceeded 100 tok/s
 - **P99 > Mean**: Some fast requests pulled up the average
 - **Narrow spread (P99 ≈ P50)**: Consistent per-request throughput
+
+### 🚀 inference-perf
+
+**Source**: `summary_lifecycle_metrics.json` and `test-metadata.json` from the
+inference-perf load generator.
+
+**Metrics**:
+- Requests/s, input/output/total tokens/s
+- TTFT, TPOT, request latency (mean/P50/P95/P99)
+- Success and failure counts
+- Tokens/s/core efficiency
+
+**Features**:
+- Model, workload, core-config, and run filters
+- Throughput, latency, outcome, and efficiency charts
+- Run details and raw summary paths
+- Coexists with the GuideLLM Client Metrics page
 
 ### 📊 Embedding Metrics
 

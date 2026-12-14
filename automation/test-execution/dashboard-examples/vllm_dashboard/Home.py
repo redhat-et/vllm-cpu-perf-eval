@@ -52,6 +52,7 @@ vLLM CPU benchmark results:
 🖥️ **Server-Side Metrics** - Internal server (vLLM metrics - LLM models)
 📊 **Embedding Metrics** - Embedding model performance (vLLM bench serve)
 📦 **Offline Batch** - Batch processing performance (vLLM bench throughput)
+🚀 **inference-perf** - Multi-stage concurrency, replay, and goodput metrics
 🎧 **Audio Metrics** - Audio-specific performance for ASR models
 🔍 **CVE VLoc** - Vulnerability localization quality (VLoc Bench agent loop)
 🎯 **LM Eval** - Accuracy benchmarks (hellaswag, arc, winogrande, …) from the lm-eval suite
@@ -190,6 +191,24 @@ with col7:
     - Model comparison across cores
     - Accuracy heatmap (model × task)
     - Supports hellaswag, arc, winogrande, mmlu, …
+    """)
+
+with col8:
+    st.markdown("### 🚀 inference-perf")
+    st.info("""
+    **What**: Kubernetes SIG inference-perf load generation
+
+    **Metrics**:
+    - Requests/s and total/output tokens/s
+    - TTFT, TPOT, and request latency
+    - Success/failure rates
+    - Tokens/s/core efficiency
+
+    **Features**:
+    - Multi-stage concurrency and replay runs
+    - Model/workload/core comparison
+    - Run details and raw summary paths
+    - Works alongside the GuideLLM client dashboard
     """)
 
 st.markdown("---")
