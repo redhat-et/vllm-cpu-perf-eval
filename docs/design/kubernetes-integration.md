@@ -1,500 +1,303 @@
 # Kubernetes and OpenShift Integration
 
-Status: **Proposed** — Phase 1 is not implemented yet. This document defines the
-phased plan and records the findings from the initial OpenShift validation
-spike.
+Status: **Phase 1 in progress** — Kubernetes execution is now a thin wrapper
+around `llm-d-benchmark`, not a custom Job renderer. The first CPU
+concurrent-load slice has run on OpenShift and produced BR0.2 reports.
 
 ## Summary
 
-The framework currently runs vLLM and the load generators through Ansible over
-SSH, using podman on the DUT and load-generator hosts. Kubernetes and OpenShift
-users need a native pod-based path that does not require SSH access to worker
-nodes.
+The default framework path remains Ansible + podman over SSH. Kubernetes and
+OpenShift users get a native pod-based path by reusing `llm-d-benchmark`
+instead of maintaining a second orchestrator in this repository.
 
-This plan adds a Kubernetes execution backend alongside the existing
-SSH + podman workflow. Existing workloads, core configurations, metrics, and
-result layouts are reused. The host-based path remains the default.
+The wrapper:
+
+- translates CPU model, workload, and core inputs into a `llm-d-benchmark`
+  CPU scenario and cluster-config,
+- invokes `llmdbenchmark standup` / `run` / `teardown`,
+- keeps the DUT and traffic generator on separate nodes,
+- copies BR0.2 reports into the existing `results/llm` tree,
+- normalizes CPU hardware metadata and GuideLLM TPOT.
+
+Existing CPU workload definitions, result normalization, and the Streamlit
+dashboard stay in this repository. Generic LLM exploration moves to
+`llm-d-prism`.
+
+## Decision
+
+The Kubernetes path is a wrapper around `llm-d-benchmark`:
+
+- **Reuse** its CPU scenario, model download, standalone vLLM deployment,
+  harness pods, result collection, analysis, and teardown.
+- **Reuse** its BR0.2 benchmark reports and `llm-d-prism` dashboard for generic
+  LLM throughput/latency views.
+- **Keep** this repository's CPU workload catalog, result normalization, and
+  thin Streamlit views for CPU-specific and non-LLM suites.
+- **Keep** the legacy host workflow as the default until end users have
+  migrated.
+- **Do not** extend the native load-generator Job runner spike (#235). It is
+  closed and retained only as historical reference.
 
 ## Goals
 
-- Run the vLLM server as a Kubernetes `Deployment` + `Service`.
-- Run **both GuideLLM and inference-perf** as Kubernetes `Job` resources from
-  the first release, using one generic load-generator Job renderer.
-- Reuse `shared/backends` and `shared/loadgens` for commands and configs.
-- Store models and results on persistent volumes.
-- Keep credentials in Kubernetes `Secret` objects and out of logs and argv.
-- Preserve the existing `results/llm/<model>/<workload>-<run_id>/<core>/`
-  layout so the dashboard and result tooling keep working.
-- Support OpenShift `restricted-v2` security constraints without requiring
-  cluster-admin changes for the default path.
+- Run vLLM and the load generator as native Kubernetes/OpenShift resources.
+- Support both GuideLLM and inference-perf through `llm-d-benchmark` harnesses.
+- Preserve the CPU workload shapes, metrics, and result layout used by the
+  existing dashboards.
+- Keep the DUT and traffic generator on disjoint CPUs.
+- Make BR0.2 reports the LLM result contract and expose them in Prism.
+- Keep the change behind a backend selector; the legacy path remains default.
 
-## Non-goals for Phase 1
+## Non-goals
 
-- An Operator or CRD.
-- Multi-cluster scheduling, autoscaling, or queueing.
+- A second Kubernetes orchestrator, Operator, or CRD.
+- Replacing `llm-d-benchmark`'s scenario or harness lifecycle.
 - GPU scheduling and GPU-specific tuning.
-- Replacing the Ansible host workflow.
-- Running podman inside Kubernetes pods. The Kubernetes path uses native
-  `Deployment` and `Job` resources, not nested podman.
-- A hosted service or UI.
+- Replacing the host/Ansible workflow before users migrate.
+- Migrating MTEB, CVE/VLoc, or audio until their harness coverage is verified.
 
 ## Target architecture
 
 ```text
 cpueval / Ansible
         |
-        +-- execution backend
-        |     +-- local podman (existing)
-        |     +-- ssh podman (existing, through Ansible)
-        |     +-- kubernetes (new)
+        +-- execution backend selector
+        |     +-- legacy: Ansible + podman over SSH (default)
+        |     +-- llm-d-benchmark: Kubernetes/OpenShift wrapper
         |
-        +-- shared/backends   -> vLLM image + start command
-        +-- shared/loadgens   -> GuideLLM command / inference-perf YAML
-        |
-        +-- Kubernetes resources
-              +-- Deployment + Service   (vLLM server)
-              +-- Job                    (GuideLLM or inference-perf)
-              +-- ConfigMap / Secret     (loadgen config + credentials)
-              +-- PVC                    (models, results)
+        +-- wrapper: shared/execution/llm_d_benchmark.py
+              |
+              +-- CPU cluster-config  (nodes, storage, SA, resources)
+              +-- workload profile    (shared/loadgens/inference-perf)
+              |
+              +-- llmdbenchmark standup / run / teardown
+                    |
+                    +-- DUT: standalone vLLM CPU deployment (node A)
+                    +-- harness pod: inference-perf / GuideLLM (node B)
+                    +-- PVCs: model + workload/results
+                    +-- BR0.2 reports + run metadata
+                          |
+                          +-- normalizer (CPU hardware, TPOT)
+                          +-- results/llm -> Streamlit BR0.2 page
+                          +-- workload PVC -> llm-d-prism
 ```
 
 ### Responsibilities
 
 | Layer | Responsibility |
 | --- | --- |
-| `cpueval` / Ansible | Select backend, workloads, core configs, and output directory |
-| `shared/backends` | Generate the vLLM start command and image reference |
-| `shared/loadgens` | Generate the load-generator command and config files |
-| Kubernetes backend | Create/apply resources, wait for readiness, stream logs, collect results |
-| Kubernetes cluster | Scheduling, storage, networking, security constraints |
+| `cpueval` / Ansible | Select backend, model, workload, core count, and result root |
+| Wrapper (`shared/execution/llm_d_benchmark.py`) | Translate inputs, generate scenario inputs, invoke `llmdbenchmark`, copy and normalize reports |
+| `llm-d-benchmark` | Scenario rendering, model download, DUT deployment, harness pods, result collection, analysis, teardown |
+| `shared/loadgens` | Generate CPU-scaled inference-perf workload profiles |
+| BR0.2 normalizer | Fill CPU hardware labels and GuideLLM TPOT before dashboard/Prism use |
+| Streamlit | CPU-specific views and the in-repo BR0.2 report viewer |
+| `llm-d-prism` | Generic LLM benchmark exploration and comparison |
 
-## Reuse existing projects
+## Wrapper inputs and outputs
 
-Before adding Kubernetes orchestration, reuse the projects that already cover
-this space:
+Inputs:
 
-- **llm-d-benchmark** — end-to-end Kubernetes/OpenShift benchmarking. It
-  supports inference-perf, GuideLLM, vLLM benchmark, CPU scenarios, result
-  collection, analysis, and teardown. This is the preferred orchestration
-  layer: wrap it or contribute the CPU profiles and tests to it.
-- **inference-perf Helm chart** — Job, ConfigMap, Secret, metrics, and node
-  selection for inference-perf.
-- **GuideLLM Kubernetes/Tekton pipeline** — Red Hat's `guidellm-pipeline` and
-  the public vLLM + GuideLLM Kubernetes guide.
-- **Kubernetes Job primitives** — `activeDeadlineSeconds`,
-  `ttlSecondsAfterFinished`, `podFailurePolicy`, and
-  `kubectl wait --for=condition=complete`.
-- **Kueue / JobSet / Argo / Tekton** — only when queueing or multi-step
-  pipelines are required.
-
-The Kubernetes backend should be a thin integration layer that supplies the CPU
-workload catalog, result normalization, and dashboard. It should not
-reimplement harness lifecycle, result collection, or analysis that
-llm-d-benchmark already provides. Phase 1 starts with an evaluation spike: run
-the llm-d-benchmark CPU scenario on Flightpath with inference-perf and
-GuideLLM. If it fits, wrap it; otherwise reuse its harness pod template and
-the inference-perf Helm chart.
-
-## Findings from the initial OpenShift spike
-
-Validated manually in a fresh namespace on an OpenShift 4.21 cluster
-(amd64 workers) against a vLLM v0.35.0 CPU server serving
-`TinyLlama/TinyLlama-1.1B-Chat-v1.0`.
-
-| Check | Result |
+| Input | Purpose |
 | --- | --- |
-| vLLM `v0.35.0` image starts | Pass (`0.35.0+cpu`) |
-| vLLM serve, `/v1/models`, `/v1/completions` | Pass |
-| vLLM `bench serve` | Pass — 5/5 requests, 0 failures |
-| GuideLLM `0.9.0` image and E2E run | Pass — 5/5 requests, 0 errors |
-| inference-perf `v0.7.1` image | Pass |
-| inference-perf adapter config + parser E2E | Pass — 2/2 requests, 0 failures |
+| `model` | Model served by the CPU DUT |
+| `workload` | CPU workload shape (`chat`, `reasoning`, `summarization`, ...) |
+| `cores` | CPU request/limit for the DUT and harness |
+| `dut_node` | Node hosting the DUT; must differ from `harness_node` |
+| `harness_node` | Node hosting the traffic generator |
+| `namespace` | Existing or new benchmark namespace |
+| `storage_class` | RWX storage class for model and workload PVCs |
+| `service_account` | OpenShift service account for harness/data-access pods |
+| `kubeconfig` | Cluster credentials |
+| `spec` | `llm-d-benchmark` spec; default `examples/cpu` |
+| `reuse_dut` | Skip `standup` and target an existing deployment |
+| `teardown` | Remove the deployment after the run |
 
-Kubernetes/OpenShift specifics discovered during the spike:
+The wrapper writes:
 
-1. **Service environment injection breaks vLLM.** A `Service` named `vllm`
-   causes Kubernetes to inject `VLLM_PORT=tcp://...:8000` into the pod. vLLM
-   rejects this. Set `enableServiceLinks: false` on the pod spec, or use a
-   service name that does not collide with `VLLM_*` variables.
-2. **`/dev/shm` is too small by default.** Kubernetes defaults
-   `/dev/shm` to 64 MiB; vLLM needs more. Mount a memory-backed `emptyDir`
-   at `/dev/shm` (2 GiB is sufficient for CPU smoke tests).
-3. **Cache and home directories must be writable.** Under the OpenShift
-   `restricted-v2` SCC, writes to `/.cache` fail. Set `HOME` and `HF_HOME` to
-   a writable PVC or `emptyDir` path.
-4. **The inference-perf image has no `ENTRYPOINT`.** Its CMD is
-   `python inference_perf/main.py --config_file config.yml`. Kubernetes must
-   set `command: ["inference-perf"]` (or the full Python command) and pass
-   `--config_file` as args. The adapter now emits the executable explicitly.
-5. **The default `restricted-v2` SCC worked** for the vLLM and inference-perf
-   images in a fresh namespace. No `anyuid` binding was required for these
-   images, provided the cache/results paths were writable.
-6. **CPU pinning is not a pod field.** The host workflow uses
-   `--cpuset-cpus` and `--cpuset-mems`. In Kubernetes, use `taskset` inside
-   the container (the existing `llm-bench` namespace uses this approach) or
-   Guaranteed QoS pods with the static CPU manager and topology manager.
-7. **Storage classes available in the test cluster:**
-   `ocs-storagecluster-ceph-rbd` (RWO), `ocs-storagecluster-cephfs` (RWX),
-   `nfs-storage` (RWX), and `localblock`. RWO is sufficient for a single
-   server pod; use RWX or S3 when multiple load-generator pods need shared
-   results.
-8. **inference-perf image architecture:** the official v0.7.1 image is
-   `linux/amd64` only. On arm64 nodes, build a local arm64 image or wait for
-   the upstream multi-arch proposal
-   ([kubernetes-sigs/inference-perf#1202](https://github.com/kubernetes-sigs/inference-perf/pull/1202)).
+- a cluster-config with separate DUT/harness node selectors, RWX PVCs, service
+  account, and CPU resources,
+- an inference-perf profile generated from the CPU workload catalog, using
+  `llm-d-benchmark`'s `REPLACE_ENV_*` endpoint/model placeholders,
+- the `llmdbenchmark standup` / `run` / `teardown` commands.
 
-### Minimal manifest patterns
+Results:
 
-These are the minimum patterns the manifest generator must emit; they capture
-the failures found during the spike.
-
-```yaml
-# vLLM server pod: avoid service-env collisions and give vLLM enough shm.
-spec:
-  enableServiceLinks: false
-  containers:
-    - name: vllm
-      image: docker.io/vllm/vllm-openai-cpu:v0.35.0
-      command: ["vllm", "serve"]
-      env:
-        - name: HOME
-          value: /models
-        - name: HF_HOME
-          value: /models
-      volumeMounts:
-        - name: models
-          mountPath: /models
-        - name: shm
-          mountPath: /dev/shm
-  volumes:
-    - name: models
-      persistentVolumeClaim:
-        claimName: vllm-models
-    - name: shm
-      emptyDir:
-        medium: Memory
-        sizeLimit: 2Gi
+```text
+results/llm/<model>/<workload>-llmd-<timestamp>/<cores>cores/
+  test-metadata.json
+  <harness>-<experiment>_1/
+    benchmark_report_v0.2_*.yaml
+    run_metadata.yaml
 ```
 
-```yaml
-# inference-perf Job: the image has no ENTRYPOINT.
-containers:
-  - name: inference-perf
-    image: quay.io/inference-perf/inference-perf:v0.7.1
-    command: ["inference-perf"]
-    args: ["--config_file", "/config/inference-perf.yaml"]
-    volumeMounts:
-      - name: config
-        mountPath: /config
-        readOnly: true
-      - name: results
-        mountPath: /results
-```
+The wrapper normalizes the copied reports:
 
-## Load generator support
+- `scenario.stack[].standardized.accelerator.model` gets a real CPU label
+  (for example `Intel(R) Xeon(R) 6767P`),
+- GuideLLM's `inter_token_latency` fills `time_per_output_token` for consumers
+  that only read TPOT.
 
-Both load generators are first-class in the Kubernetes backend. The Job
-renderer consumes the existing `LoadGenerator` interface, so adding a future
-load generator does not require a new Kubernetes-specific implementation.
+## What stays in this repository
 
-| Load generator | Kubernetes resource | Input | Output |
-| --- | --- | --- | --- |
-| GuideLLM | `Job` | CLI arguments and environment variables | `benchmarks.json` |
-| inference-perf | `Job` | YAML `ConfigMap` | `summary_lifecycle_metrics.json` |
+- CPU workload catalog and model matrix.
+- Core/NUMA configuration translation.
+- BR0.2 normalization and the in-repo BR0.2 Streamlit page.
+- CPU efficiency and cross-suite comparisons.
+- MTEB, CVE/VLoc, and audio until their migration is verified.
+- The wrapper and backend selector.
 
-Shared pieces:
+## What is reused from `llm-d-benchmark`
 
-- the same vLLM `Deployment` + `Service`,
-- the same results PVC, using RWX storage or an RWO volume colocated with the
-  load-generator Job,
-- a separate tokenizer cache for the load generator; the server's model cache
-  PVC is `ReadWriteOnce` and is not mounted by the Job by default,
-- the same `test-metadata.json` layout,
-- the inference-perf dashboard extension from PR #233
-  (`inference_perf_data.py` and `pages/9_🚀_Inference_Perf.py`); GuideLLM
-  remains on the existing Client Metrics page.
-
-The generic renderer calls methods provided by the Phase 1 load-generator
-abstraction in PR #233:
-
-- `get_command()` for CLI arguments,
-- `get_env_vars()` for environment variables,
-- `get_config_files()` for `ConfigMap` content. The hook is added to
-  `automation/test-execution/shared/loadgens/base.py` and implemented by
-  `InferencePerfLoadGen` in
-  `automation/test-execution/shared/loadgens/inference_perf_loadgen.py`,
-- `get_container_image()` for the image,
-- `parse_results()` for the normalized metrics.
-
-The upstream inference-perf Helm chart already provides `Job`, `ConfigMap`, and
-`Secret` templates that can be reused. The GuideLLM Job uses the same Job
-skeleton with CLI arguments instead of a config file.
+- CPU scenario (`config/scenarios/examples/cpu.yaml`).
+- Model download and standalone vLLM deployment.
+- Harness pods for inference-perf and GuideLLM.
+- Workload profile rendering and `REPLACE_ENV_*` substitution.
+- Result collection, analysis, and BR0.2 report generation.
+- Cluster-config pattern for OpenShift storage, service accounts, and node
+  selectors.
+- `llm-d-prism` for generic LLM visualization.
 
 ## CPU isolation
 
-The host workflow keeps vLLM and the load generator on disjoint CPU sets
-(`cpuset_cpus` and `cpuset_mems` in the core config). The Kubernetes backend
-must preserve that guarantee.
+Implemented:
 
-Placement options, in order of preference:
+- The wrapper requires `dut_node` and `harness_node` and rejects the same node.
+- The generated cluster-config sets `standalone.nodeSelector` for the DUT and
+  `harness.nodeSelector` for the traffic generator.
+- The validated Flightpath run used `fp1` for the DUT and `fp2` for the
+  harness.
 
-1. **Separate nodes.** Schedule the server and the load-generator Job on
-   different nodes with `nodeSelector`, affinity, or pod anti-affinity.
-   Different nodes have disjoint CPUs. This is the default for multi-node
-   clusters.
-2. **Disjoint CPU sets on one node.** Render an explicit affinity wrapper
-   (`taskset -c` or a Python `os.sched_setaffinity` + `execvp` wrapper) using
-   the server and load-generator CPU sets from the core config. Reject
-   manifests where the sets intersect.
-3. **Guaranteed QoS + static CPU manager/topology manager.** Requests equal to
-   limits give pods exclusive CPUs. Combine this with separate nodes or an
-   explicit affinity wrapper for deterministic placement.
+Still open:
 
-The manifest generator must:
+- Arbitrary per-core cpuset/NUMA pinning. `llm-d-benchmark` exposes node
+  selectors and CPU requests/limits, not a per-pod cpuset. Closing this gap
+  requires an upstream contribution (affinity wrapper or explicit cpuset
+  support) or a wrapper-side `taskset`/affinity launcher.
+- Single-node deployments need either separate nodes or an explicit cpuset
+  split; the wrapper currently prefers separate nodes.
 
-- read `server_cpuset` and `loadgen_cpuset` from the core config,
-- validate that the sets are disjoint and fail early otherwise,
-- render the affinity wrapper or node placement,
-- set CPU requests and limits consistently with the core count,
-- prefer separate nodes when the cluster has more than one worker.
+## Current validation
 
-The vLLM image includes `taskset`; GuideLLM and inference-perf images may not.
-Use a small Python affinity wrapper, or add `util-linux` to the load-generator
-image. Do not assume `taskset` is present in every image.
+Validated on OpenShift 4.21 (amd64) with vLLM CPU v0.35.0 and
+`facebook/opt-125m`:
 
-Cross-node placement also means the results volume cannot be a single RWO
-volume: use RWX (CephFS/NFS), S3/MinIO, or a colocated results reader.
+| Check | Result |
+| --- | --- |
+| `llmdbenchmark standup` with the CPU scenario | Pass |
+| DUT on `fp1`, harness on `fp2` | Pass |
+| inference-perf harness | Pass — BR0.2 report |
+| GuideLLM harness | Pass — BR0.2 report |
+| RWX CephFS model/workload PVCs | Pass |
+| `anyuid-sa` / `harness.runAsUser: 0` | Pass |
+| Prism Local view | Pass — reports listed |
+| Wrapper `--execution-backend llm-d-benchmark` | Pass — 16-core chat run, ~50s harness |
+| CPU hardware/TPOT normalization | Pass — `Intel(R) Xeon(R) 6767P`, TPOT present |
 
-## Phased plan
-
-Phase 1 prerequisites: PR #233 provides the inference-perf adapter, the
-`LoadGenerator.get_config_files()` hook, the result parser, and the Streamlit
-dashboard page. The Kubernetes backend consumes those; it does not
-reimplement them.
-
-### Phase 1: Minimum viable Kubernetes backend
-
-Goal: run a single vLLM server and either a GuideLLM or inference-perf Job in
-an existing namespace, using a tiny model for smoke validation. Both load
-generators must work before Phase 1 is considered complete.
-
-Deliverables:
-
-- A `kubernetes` execution backend behind a CLI flag or Ansible variable.
-- Manifest generation for:
-  - namespace (optional, create if missing),
-  - vLLM `Deployment` + `Service`,
-  - model cache PVC,
-  - results PVC,
-  - a generic load-generator `Job` for GuideLLM **and** inference-perf,
-  - a config `ConfigMap` for inference-perf,
-  - optional HF/API key `Secret` references.
-- Readiness and completion handling:
-  - wait for `/health` before starting the load generator,
-  - fail on `Job` timeout, non-zero exit, or missing summary.
-- Result collection from the results PVC into the standard local layout.
-- CPU placement and isolation: schedule the server and load generator on
-  separate nodes, or render disjoint CPU affinity sets on one node.
-- Inference-perf dashboard support through the PR #233 page; the acceptance
-  check is that a Kubernetes run appears in the Streamlit page.
-- Unit tests for manifest generation and command/config assembly.
-- A documented smoke test using an ungated model.
-
-Implementation tasks:
-
-1. Add an execution-backend interface with a `kubernetes` implementation.
-2. Add manifest builders that consume `BackendConfig` and `LoadGenConfig`.
-3. Add a thin `kubectl` / Kubernetes client wrapper for apply, wait, logs, and
-   cleanup.
-4. Add a generic load-generator Job renderer used by both GuideLLM and
-   inference-perf.
-5. Add CLI flags such as `--kubeconfig`, `--namespace`, `--context`, and
-   `--keep-resources`.
-6. Consume the Phase 1 `get_config_files()` hook and inference-perf adapter /
-   parser from PR #233, and render the returned YAML into a Kubernetes
-   `ConfigMap`.
-7. Add a results-collection helper (PVC reader pod or an uploader sidecar).
-8. Add a Secret-backed GuideLLM API key path. `GuideLLMLoadGen.get_command()`
-   currently embeds `api_key` in `--backend`; the Kubernetes renderer must not
-   copy that into Job arguments. Pass the key through a `Secret`/environment
-   variable and update the adapter to omit it from generated arguments.
-9. Add tests and docs.
-10. Add CPU placement tests that reject overlapping server and load-generator
-    CPU sets.
-
-Acceptance criteria:
-
-- In a fresh namespace, a GuideLLM run against a tiny vLLM server succeeds.
-- In a fresh namespace, an inference-perf run with an adapter-generated config
-  succeeds, and the parsed metrics are written to the standard results layout.
-- The inference-perf Streamlit page from PR #233 lists the Kubernetes run.
-- Server and load-generator CPU sets are disjoint; manifest validation rejects
-  an overlapping allocation.
-- Both load generators use the same server deployment and results layout, and
-  can be selected without changing the server manifests.
-- No credentials appear in ConfigMaps, container arguments, pod logs, or
-  verbose CLI output.
-- Switching back to the host path requires no changes to workload configs.
-- Manifest generation is covered by unit tests that do not need a cluster.
-
-### Phase 2: OpenShift and scale-out
-
-Goal: make the backend production-usable on OpenShift and for multi-core,
-multi-model sweeps.
-
-Deliverables:
-
-- OpenShift `Route` support for external endpoints.
-- Explicit `securityContext`, `fsGroup`, and Pod Security labels.
-- S3/MinIO result upload in addition to PVC storage.
-- Multi-node scheduling:
-  - node selectors, affinity, and tolerations for CPU workers,
-  - anti-affinity between the server and load-generator pods,
-  - parallel load-generator Jobs for core sweeps.
-- CPU and NUMA strategy:
-  - `taskset` for explicit cpusets, or
-  - Guaranteed QoS with the static CPU manager and topology manager.
-- Model distribution options:
-  - shared RWX model PVC,
-  - pre-populated model volume,
-  - download-at-start with a writable cache PVC.
-- Dashboard data source for PVC- or S3-backed results.
-
-Acceptance criteria:
-
-- A core sweep runs across the configured core counts on a multi-node cluster.
-- Results are identical in layout to the host path and can be opened by the
-  dashboard.
-- Server and load generator can be placed on separate nodes.
-- A documented OpenShift installation path works with the default SCC.
-
-### Phase 3: Packaging and operations
-
-Goal: make the Kubernetes path easy to install and operate.
-
-Deliverables:
-
-- Helm chart or Kustomize base for the manifests.
-- Optional Operator/CRD if the project needs declarative test runs.
-- CI coverage on `kind`/`minikube` and an OpenShift cluster.
-- Upgrade and cleanup procedures.
-- Resource sizing guidance for CPU, memory, `/dev/shm`, and storage.
-
-## Proposed repository layout
+The first wrapper run wrote:
 
 ```text
-automation/test-execution/
-├── shared/
-│   └── execution/
-│       ├── base.py            # ExecutionBackend interface
-│       ├── podman.py          # Existing host behavior
-│       └── kubernetes.py      # New Kubernetes backend
-├── k8s/
-│   ├── manifests/             # Rendered or template manifests
-│   ├── examples/              # Tiny-model smoke example
-│   └── README.md
-└── ansible/
-    └── inventory/             # Optional k8s inventory/vars
+results/llm/facebook__opt-125m/chat-llmd-20261214-164418/16cores
 ```
 
-The exact layout can change during implementation; the key boundary is that
-Kubernetes orchestration lives outside the existing podman roles.
+Earlier spike findings still apply to `llm-d-benchmark` deployments:
 
-## CLI and Ansible UX
+1. **Service environment injection breaks vLLM.** A Service named `vllm` can
+   inject `VLLM_PORT`; use a safe service name or disable service links.
+2. **`/dev/shm` must be large enough.** The CPU scenario requests a large
+   shared-memory mount; keep it.
+3. **Cache and home directories must be writable.** Use a writable PVC or
+   writable `HOME`/`HF_HOME` path.
+4. **The inference-perf image has no ENTRYPOINT.** `llm-d-benchmark`'s harness
+   scripts set the executable explicitly.
+5. **OpenShift SCCs matter.** The validated path used `anyuid-sa` and
+   `harness.runAsUser: 0`; the default `restricted-v2` path needs writable
+   cache/results paths and may need further work.
+6. **The inference-perf v0.7.1 image is amd64-only.** Upstream multi-arch
+   support is in review (`kubernetes-sigs/inference-perf#1202`); use an amd64
+   cluster or a locally built arm64 image until it lands.
 
-Proposed CLI shape:
+## Migration phases
+
+### Phase 0 — Mapping (done)
+
+- Map CPU suites to `llm-d-benchmark` harnesses and workload profiles.
+- Validate both GuideLLM and inference-perf on Flightpath.
+- Decide on BR0.2 + Prism for generic LLM views.
+- Keep MTEB, CVE, and audio custom.
+
+### Phase 1 — Wrapper + first suite (in progress)
+
+- Add the `llm-d-benchmark` wrapper and backend selector.
+- Migrate concurrently loaded / core-sweep runs first.
+- Keep the legacy backend as the default.
+- Validate on Kubernetes and OpenShift.
+
+### Phase 2 — Migrate LLM suites
+
+- Use-case workloads, offline batch, LM Eval, embeddings, audio.
+- Keep MTEB, CVE, and unsupported audio on the custom path.
+- Add CPU workload profiles upstream where they fit.
+
+### Phase 3 — UX and docs
+
+- CLI/Ansible migration guide and compatibility matrix.
+- Side-by-side legacy vs wrapper comparisons.
+- Deprecation warnings for duplicated Streamlit pages.
+
+### Phase 4 — Default and removal
+
+- Switch the default only after end users have migrated.
+- Remove legacy execution once parity and migration are confirmed.
+
+## Backend selection
+
+The wrapper is selectable per run:
 
 ```bash
-cpueval k8s run \
-  --kubeconfig ~/.kube/config \
-  --namespace vllm-cpu-perf-eval \
-  --model TinyLlama/TinyLlama-1.1B-Chat-v1.0 \
-  --workload reasoning \
-  --loadgen inference_perf \
-  --cores 16
+./cpueval run \
+  --suite concurrent-load \
+  --execution-backend llm-d-benchmark \
+  --model facebook/opt-125m \
+  --workload chat \
+  --cores 16 \
+  --extra llmdbenchmark_dut_node=fp1.example.com \
+  --extra llmdbenchmark_harness_node=fp2.example.com \
+  --extra llmdbenchmark_reuse_dut=true \
+  --extra 'llmdbenchmark_hardware=Intel(R) Xeon(R) 6767P' \
+  --extra llmdbenchmark_machine_type=fp1.example.com
 ```
 
-Proposed Ansible shape:
+The first slice intentionally runs one model/core/workload per invocation and
+supports inference-perf. GuideLLM harness support and matrix fan-out are next.
 
-```bash
-ansible-playbook llm-benchmark-inference-perf.yml \
-  -e execution_backend=kubernetes \
-  -e k8s_namespace=vllm-cpu-perf-eval \
-  -e kubeconfig=~/.kube/config
-```
+## Result contract
 
-Either entry point should generate the same manifests and results.
+- `llm-d-benchmark` always emits BR0.2 reports per stage.
+- The wrapper copies the report directory into `results/llm` and writes a
+  `test-metadata.json` so existing result discovery keeps working.
+- The BR0.2 Streamlit page reads the reports directly.
+- Prism reads the same reports from the workload PVC.
+- The legacy GuideLLM/inference-perf Streamlit pages are transitional and
+  remain only for existing results.
 
-## Resource model
+## Upstream follow-ups
 
-| Resource | Purpose | Phase 1 default |
+| Item | Where | Status |
 | --- | --- | --- |
-| `Deployment` | vLLM server | 1 replica, `Recreate` |
-| `Service` | Cluster-internal endpoint | `vllm:8000` + `enableServiceLinks: false` |
-| `Job` | Load generator | `backoffLimit: 0`, `restartPolicy: Never` |
-| `ConfigMap` | inference-perf YAML | One entry per run |
-| `Secret` | HF token / API key | Referenced by env, never in argv |
-| PVC (models) | HF cache/model storage | 10–100 GiB, RWO; server only |
-| PVC (results) | Metrics/logs | 1–10 GiB, RWX for cross-node, or RWO with a colocated reader |
-| `emptyDir` (memory) | `/dev/shm` | 2 GiB |
-| CPU placement | Server/loadgen isolation | Separate nodes, or disjoint `taskset`/affinity sets |
-
-The model PVC is `ReadWriteOnce`. Do not mount it into the load-generator Job
-unless the Job is colocated on the server node or the volume is RWX. The load
-generator uses its own tokenizer cache (an `emptyDir` or a separate RWO/RWX
-volume). For cross-node CPU isolation, results need RWX storage or S3.
-
-## Security checklist
-
-- Do not put `HF_TOKEN` or `vllm_api_key` in ConfigMaps, container arguments,
-  or logs.
-- Mount credentials from a `Secret` through `secretKeyRef`.
-- For GuideLLM, do not copy `api_key` from `--backend` into Job arguments.
-  Pass it through a `Secret`/environment variable and update
-  `GuideLLMLoadGen` to omit it from generated arguments.
-- Use `no_log` for Ansible tasks that handle generated config content.
-- Set `enableServiceLinks: false` to avoid service-variable collisions.
-- Set `securityContext` (`allowPrivilegeEscalation: false`,
-  `capabilities.drop: ["ALL"]`) and use the default `restricted-v2` SCC where
-  possible.
-- Set `fsGroup` on PVC-backed pods when the image runs as a non-root UID.
-- Fail fast when a Job times out; do not accept zero-valued metrics.
-
-## Validation plan
-
-1. **Unit tests:** manifest generation, command/config assembly, and secret
-   redaction. No cluster required.
-2. **`kind`/`minikube` smoke:** deploy a tiny model and run GuideLLM and
-   inference-perf Jobs.
-3. **OpenShift E2E:** run the same smoke test with the default SCC and with a
-   `Route`.
-4. **Regression:** compare Kubernetes results against the host path for the
-   same model, workload, and core count.
-5. **Security:** grep logs and rendered manifests for credentials; verify
-   container arguments do not contain secrets.
-6. **Cleanup:** verify namespace deletion removes all resources, or that
-   `--keep-resources` leaves the expected objects.
-
-## Open questions
-
-- Should the primary UX be `cpueval k8s run` or an Ansible variable? The
-  recommendation is the CLI, with Ansible as a compatibility wrapper.
-- Should results default to a PVC or S3? PVC is simpler for a single cluster;
-  S3 is better for CI and multi-cluster use.
-- Should CPU pinning use `taskset` or rely on the static CPU manager and
-  topology manager? `taskset` is portable and matches the existing workloads;
-  the CPU manager path needs node-level kubelet configuration.
-- How should models be distributed? A shared RWX PVC or a pre-populated model
-  volume is more reproducible than download-at-start.
-- Do multiple load-generator pods need a shared RWX results volume, or can
-  each Job upload to S3?
+| CPU hardware metadata in BR0.2 | `llm-d-benchmark` | PR #2320 open; wrapper normalizer bridges it |
+| GuideLLM TPOT fallback | `llm-d-prism` | PR #212 open; wrapper normalizer bridges it |
+| Multi-arch inference-perf image | `kubernetes-sigs/inference-perf` | PR #1202 in review |
+| Per-core cpuset/NUMA isolation | `llm-d-benchmark` | Gap; needs upstream design |
+| GuideLLM version alignment | `llm-d-benchmark` harness image | 0.8.1 vs our 0.9.0; needs alignment |
 
 ## References
 
+- [`llm-d-benchmark`](https://github.com/llm-d/llm-d-benchmark)
+- [`llm-d-prism`](https://github.com/llm-d/llm-d-prism)
+- [Benchmark Report v0.2](https://github.com/llm-d/llm-d-benchmark/tree/main/benchmark-report)
+- [CPU scenario](https://github.com/llm-d/llm-d-benchmark/blob/main/config/scenarios/examples/cpu.yaml)
+- [inference-perf](https://github.com/kubernetes-sigs/inference-perf)
+- [GuideLLM](https://github.com/vllm-project/guidellm)
 - [OpenShift security context constraints](https://docs.openshift.com/container-platform/latest/authentication/managing-security-context-constraints.html)
-- [Kubernetes Pod security standards](https://kubernetes.io/docs/concepts/security/pod-security-standards/)
 - [Kubernetes CPU manager](https://kubernetes.io/docs/tasks/administer-cluster/cpu-management-policies/)
-- [vLLM environment variables](https://docs.vllm.ai/en/latest/configuration/env_vars.html)
-- [inference-perf configuration](https://github.com/kubernetes-sigs/inference-perf/blob/v0.7.1/docs/config.md)
-- Existing cluster pattern in the `llm-bench` namespace (`Deployment` +
-  `Service` + `PVC` + `taskset`).
