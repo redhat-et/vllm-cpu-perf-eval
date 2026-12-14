@@ -68,6 +68,33 @@ cpueval / Ansible
 | Kubernetes backend | Create/apply resources, wait for readiness, stream logs, collect results |
 | Kubernetes cluster | Scheduling, storage, networking, security constraints |
 
+## Reuse existing projects
+
+Before adding Kubernetes orchestration, reuse the projects that already cover
+this space:
+
+- **llm-d-benchmark** — end-to-end Kubernetes/OpenShift benchmarking. It
+  supports inference-perf, GuideLLM, vLLM benchmark, CPU scenarios, result
+  collection, analysis, and teardown. This is the preferred orchestration
+  layer: wrap it or contribute the CPU profiles and tests to it.
+- **inference-perf Helm chart** — Job, ConfigMap, Secret, metrics, and node
+  selection for inference-perf.
+- **GuideLLM Kubernetes/Tekton pipeline** — Red Hat's `guidellm-pipeline` and
+  the public vLLM + GuideLLM Kubernetes guide.
+- **Kubernetes Job primitives** — `activeDeadlineSeconds`,
+  `ttlSecondsAfterFinished`, `podFailurePolicy`, and
+  `kubectl wait --for=condition=complete`.
+- **Kueue / JobSet / Argo / Tekton** — only when queueing or multi-step
+  pipelines are required.
+
+The Kubernetes backend should be a thin integration layer that supplies the CPU
+workload catalog, result normalization, and dashboard. It should not
+reimplement harness lifecycle, result collection, or analysis that
+llm-d-benchmark already provides. Phase 1 starts with an evaluation spike: run
+the llm-d-benchmark CPU scenario on Flightpath with inference-perf and
+GuideLLM. If it fits, wrap it; otherwise reuse its harness pod template and
+the inference-perf Helm chart.
+
 ## Findings from the initial OpenShift spike
 
 Validated manually in a fresh namespace on an OpenShift 4.21 cluster
