@@ -178,15 +178,24 @@ load generator does not require a new Kubernetes-specific implementation.
 Shared pieces:
 
 - the same vLLM `Deployment` + `Service`,
-- the same model cache PVC and results PVC,
+- the same results PVC, using RWX storage or an RWO volume colocated with the
+  load-generator Job,
+- a separate tokenizer cache for the load generator; the server's model cache
+  PVC is `ReadWriteOnce` and is not mounted by the Job by default,
 - the same `test-metadata.json` layout,
-- the same results parser and dashboard data model.
+- the inference-perf dashboard extension from PR #233
+  (`inference_perf_data.py` and `pages/9_🚀_Inference_Perf.py`); GuideLLM
+  remains on the existing Client Metrics page.
 
-The generic renderer calls:
+The generic renderer calls methods provided by the Phase 1 load-generator
+abstraction in PR #233:
 
 - `get_command()` for CLI arguments,
 - `get_env_vars()` for environment variables,
-- `get_config_files()` for `ConfigMap` content,
+- `get_config_files()` for `ConfigMap` content. The hook is added to
+  `automation/test-execution/shared/loadgens/base.py` and implemented by
+  `InferencePerfLoadGen` in
+  `automation/test-execution/shared/loadgens/inference_perf_loadgen.py`,
 - `get_container_image()` for the image,
 - `parse_results()` for the normalized metrics.
 
@@ -194,7 +203,47 @@ The upstream inference-perf Helm chart already provides `Job`, `ConfigMap`, and
 `Secret` templates that can be reused. The GuideLLM Job uses the same Job
 skeleton with CLI arguments instead of a config file.
 
+## CPU isolation
+
+The host workflow keeps vLLM and the load generator on disjoint CPU sets
+(`cpuset_cpus` and `cpuset_mems` in the core config). The Kubernetes backend
+must preserve that guarantee.
+
+Placement options, in order of preference:
+
+1. **Separate nodes.** Schedule the server and the load-generator Job on
+   different nodes with `nodeSelector`, affinity, or pod anti-affinity.
+   Different nodes have disjoint CPUs. This is the default for multi-node
+   clusters.
+2. **Disjoint CPU sets on one node.** Render an explicit affinity wrapper
+   (`taskset -c` or a Python `os.sched_setaffinity` + `execvp` wrapper) using
+   the server and load-generator CPU sets from the core config. Reject
+   manifests where the sets intersect.
+3. **Guaranteed QoS + static CPU manager/topology manager.** Requests equal to
+   limits give pods exclusive CPUs. Combine this with separate nodes or an
+   explicit affinity wrapper for deterministic placement.
+
+The manifest generator must:
+
+- read `server_cpuset` and `loadgen_cpuset` from the core config,
+- validate that the sets are disjoint and fail early otherwise,
+- render the affinity wrapper or node placement,
+- set CPU requests and limits consistently with the core count,
+- prefer separate nodes when the cluster has more than one worker.
+
+The vLLM image includes `taskset`; GuideLLM and inference-perf images may not.
+Use a small Python affinity wrapper, or add `util-linux` to the load-generator
+image. Do not assume `taskset` is present in every image.
+
+Cross-node placement also means the results volume cannot be a single RWO
+volume: use RWX (CephFS/NFS), S3/MinIO, or a colocated results reader.
+
 ## Phased plan
+
+Phase 1 prerequisites: PR #233 provides the inference-perf adapter, the
+`LoadGenerator.get_config_files()` hook, the result parser, and the Streamlit
+dashboard page. The Kubernetes backend consumes those; it does not
+reimplement them.
 
 ### Phase 1: Minimum viable Kubernetes backend
 
@@ -217,6 +266,10 @@ Deliverables:
   - wait for `/health` before starting the load generator,
   - fail on `Job` timeout, non-zero exit, or missing summary.
 - Result collection from the results PVC into the standard local layout.
+- CPU placement and isolation: schedule the server and load generator on
+  separate nodes, or render disjoint CPU affinity sets on one node.
+- Inference-perf dashboard support through the PR #233 page; the acceptance
+  check is that a Kubernetes run appears in the Streamlit page.
 - Unit tests for manifest generation and command/config assembly.
 - A documented smoke test using an ungated model.
 
@@ -230,16 +283,26 @@ Implementation tasks:
    inference-perf.
 5. Add CLI flags such as `--kubeconfig`, `--namespace`, `--context`, and
    `--keep-resources`.
-6. Wire the existing loadgen config-file hook (`get_config_files`) into a
-   Kubernetes `ConfigMap`.
+6. Consume the Phase 1 `get_config_files()` hook and inference-perf adapter /
+   parser from PR #233, and render the returned YAML into a Kubernetes
+   `ConfigMap`.
 7. Add a results-collection helper (PVC reader pod or an uploader sidecar).
-8. Add tests and docs.
+8. Add a Secret-backed GuideLLM API key path. `GuideLLMLoadGen.get_command()`
+   currently embeds `api_key` in `--backend`; the Kubernetes renderer must not
+   copy that into Job arguments. Pass the key through a `Secret`/environment
+   variable and update the adapter to omit it from generated arguments.
+9. Add tests and docs.
+10. Add CPU placement tests that reject overlapping server and load-generator
+    CPU sets.
 
 Acceptance criteria:
 
 - In a fresh namespace, a GuideLLM run against a tiny vLLM server succeeds.
 - In a fresh namespace, an inference-perf run with an adapter-generated config
   succeeds, and the parsed metrics are written to the standard results layout.
+- The inference-perf Streamlit page from PR #233 lists the Kubernetes run.
+- Server and load-generator CPU sets are disjoint; manifest validation rejects
+  an overlapping allocation.
 - Both load generators use the same server deployment and results layout, and
   can be selected without changing the server manifests.
 - No credentials appear in ConfigMaps, container arguments, pod logs, or
@@ -344,15 +407,24 @@ Either entry point should generate the same manifests and results.
 | `Job` | Load generator | `backoffLimit: 0`, `restartPolicy: Never` |
 | `ConfigMap` | inference-perf YAML | One entry per run |
 | `Secret` | HF token / API key | Referenced by env, never in argv |
-| PVC (models) | HF cache/model storage | 10–100 GiB, RWO |
-| PVC (results) | Metrics/logs | 1–10 GiB, RWO or RWX |
+| PVC (models) | HF cache/model storage | 10–100 GiB, RWO; server only |
+| PVC (results) | Metrics/logs | 1–10 GiB, RWX for cross-node, or RWO with a colocated reader |
 | `emptyDir` (memory) | `/dev/shm` | 2 GiB |
+| CPU placement | Server/loadgen isolation | Separate nodes, or disjoint `taskset`/affinity sets |
+
+The model PVC is `ReadWriteOnce`. Do not mount it into the load-generator Job
+unless the Job is colocated on the server node or the volume is RWX. The load
+generator uses its own tokenizer cache (an `emptyDir` or a separate RWO/RWX
+volume). For cross-node CPU isolation, results need RWX storage or S3.
 
 ## Security checklist
 
 - Do not put `HF_TOKEN` or `vllm_api_key` in ConfigMaps, container arguments,
   or logs.
 - Mount credentials from a `Secret` through `secretKeyRef`.
+- For GuideLLM, do not copy `api_key` from `--backend` into Job arguments.
+  Pass it through a `Secret`/environment variable and update
+  `GuideLLMLoadGen` to omit it from generated arguments.
 - Use `no_log` for Ansible tasks that handle generated config content.
 - Set `enableServiceLinks: false` to avoid service-variable collisions.
 - Set `securityContext` (`allowPrivilegeEscalation: false`,
