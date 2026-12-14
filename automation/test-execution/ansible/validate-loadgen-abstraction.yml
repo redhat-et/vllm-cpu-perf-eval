@@ -208,6 +208,7 @@
           - loadgen_output_format == "json"
           - loadgen_image is search("inference-perf")
           - "'--config_file' in loadgen_cmd"
+          - "loadgen_cmd[0] == 'inference-perf'"
           - loadgen_config_files is defined
           - loadgen_config_files['inference-perf.yaml'] is defined
           - loadgen_config_files['inference-perf.yaml'] is search("conversation_replay")

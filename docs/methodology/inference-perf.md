@@ -98,7 +98,7 @@ container's `/results` mount before starting the container. The generated
 command is:
 
 ```text
---config_file /results/inference-perf.yaml
+inference-perf --config_file /results/inference-perf.yaml
 ```
 
 Container image: `quay.io/inference-perf/inference-perf:v0.7.1`.

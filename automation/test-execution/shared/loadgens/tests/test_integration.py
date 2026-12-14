@@ -599,7 +599,11 @@ class TestInferencePerfLoadGen:
     def test_get_command(self, loadgen, config):
         """Test command generation."""
         cmd = loadgen.get_command(config)
-        assert cmd == ["--config_file", "/results/inference-perf.yaml"]
+        assert cmd == [
+            "inference-perf",
+            "--config_file",
+            "/results/inference-perf.yaml",
+        ]
 
     def test_get_config_files(self, loadgen, config):
         """Test YAML config generation."""

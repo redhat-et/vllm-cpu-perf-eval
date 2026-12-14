@@ -131,7 +131,7 @@ python3 -m shared.loadgens get-config inference_perf \
 **Output**:
 ```json
 {
-  "command": ["--config_file", "/results/inference-perf.yaml"],
+  "command": ["inference-perf", "--config_file", "/results/inference-perf.yaml"],
   "env": {"PYTHONUNBUFFERED": "1"},
   "image": "quay.io/inference-perf/inference-perf:v0.7.1",
   "output_format": "json",

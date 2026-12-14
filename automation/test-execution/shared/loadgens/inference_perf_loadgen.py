@@ -46,7 +46,11 @@ class InferencePerfLoadGen(LoadGenerator):
         """
         _ = config
         path = self.CONFIG_CONTAINER_PATH
-        return ["--config_file", path]
+        # The official image has no ENTRYPOINT (its Cmd is
+        # ``python inference_perf/main.py ...``), so include the executable
+        # explicitly. This keeps the command valid for podman, Kubernetes, and
+        # OpenShift Job containers.
+        return ["inference-perf", "--config_file", path]
 
     def get_container_image(self) -> str:
         return f"quay.io/inference-perf/inference-perf:v{self.version}"
