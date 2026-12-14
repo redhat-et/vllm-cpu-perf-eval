@@ -1,0 +1,574 @@
+"""Wrap llm-d-benchmark for CPU Kubernetes benchmark execution.
+
+This is the first slice of the ``migration/llm-d-benchmark`` backend. It
+translates the framework's CPU model/workload/cores inputs into an
+``llm-d-benchmark`` CPU scenario plus a cluster-config, invokes
+``llmdbenchmark standup``/``run``/``teardown``, and copies the resulting BR0.2
+reports into the existing ``results/llm`` tree.
+
+The wrapper deliberately stays thin:
+
+* scenario authoring and harness lifecycle belong to ``llm-d-benchmark``,
+* workload shapes come from :mod:`shared.loadgens.inference_perf_loadgen`,
+* CPU hardware/GuideLLM TPOT normalization is delegated to
+  ``scripts/python/normalize_br_v0_2.py``.
+
+The legacy SSH/podman path remains the default in ``cpueval``. Select this
+backend with ``--execution-backend llm-d-benchmark``.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Optional
+
+import yaml
+
+# Make ``shared`` importable when this file is executed directly as well as
+# through ``python -m shared.execution.llm_d_benchmark``.
+_PACKAGE_PARENT = Path(__file__).resolve().parents[2]
+if str(_PACKAGE_PARENT) not in sys.path:
+    sys.path.insert(0, str(_PACKAGE_PARENT))
+
+from shared.loadgens.base import LoadGenConfig  # noqa: E402
+from shared.loadgens.inference_perf_loadgen import (  # noqa: E402
+    InferencePerfLoadGen,
+)
+
+DEFAULT_SPEC = "examples/cpu"
+DEFAULT_NAMESPACE = "llmdbench-cpu-eval"
+DEFAULT_HARNESS = "inference-perf"
+DEFAULT_STORAGE_CLASS = "ocs-storagecluster-cephfs"
+DEFAULT_SERVICE_ACCOUNT = "anyuid-sa"
+DEFAULT_WORKLOAD = "chat"
+DEFAULT_CORES = 16
+DEFAULT_CONCURRENCY_LEVELS = "1,2"
+DEFAULT_MAX_SECONDS = 300
+DEFAULT_MAX_REQUESTS = 20
+DEFAULT_WAIT_TIMEOUT = 900
+DEFAULT_RUN_AS_USER = 0
+
+SUPPORTED_HARNESSES = {"inference-perf"}
+
+
+def repo_root() -> Path:
+    """Return the repository root."""
+    return Path(__file__).resolve().parents[4]
+
+
+def results_root() -> Path:
+    """Return the legacy LLM results root."""
+    return repo_root() / "results" / "llm"
+
+
+def normalizer_path() -> Path:
+    """Return the BR0.2 normalization script."""
+    return (
+        Path(__file__).resolve().parents[2]
+        / "scripts"
+        / "python"
+        / "normalize_br_v0_2.py"
+    )
+
+
+@dataclass
+class LlmDBenchmarkConfig:
+    """Inputs for one CPU llm-d-benchmark run."""
+
+    model: str
+    dut_node: str
+    harness_node: str
+    workload: str = DEFAULT_WORKLOAD
+    cores: int = DEFAULT_CORES
+    harness: str = DEFAULT_HARNESS
+    namespace: str = DEFAULT_NAMESPACE
+    storage_class: str = DEFAULT_STORAGE_CLASS
+    service_account: str = DEFAULT_SERVICE_ACCOUNT
+    run_as_user: int = DEFAULT_RUN_AS_USER
+    hardware: Optional[str] = None
+    machine_type: Optional[str] = None
+    accelerator_count: int = 1
+    replicas: int = 1
+    concurrency_levels: str = DEFAULT_CONCURRENCY_LEVELS
+    max_seconds: int = DEFAULT_MAX_SECONDS
+    max_requests: int = DEFAULT_MAX_REQUESTS
+    wait_timeout: int = DEFAULT_WAIT_TIMEOUT
+    run_budget: Optional[int] = None
+    spec: str = DEFAULT_SPEC
+    llmdbenchmark_bin: str = "llmdbenchmark"
+    llmdbenchmark_repo: Optional[Path] = None
+    kubeconfig: Optional[Path] = None
+    workspace: Optional[Path] = None
+    results_dir: Optional[Path] = None
+    reuse_dut: bool = False
+    teardown: bool = False
+    dry_run: bool = False
+
+    def validate(self) -> None:
+        """Validate inputs that would otherwise fail late in a cluster run."""
+        if not self.model:
+            raise ValueError("model is required")
+        if not self.dut_node or not self.harness_node:
+            raise ValueError(
+                "dut_node and harness_node are required so the DUT and "
+                "traffic generator cannot share CPUs"
+            )
+        if self.dut_node == self.harness_node:
+            raise ValueError(
+                "dut_node and harness_node must differ; the DUT and traffic "
+                "generator must not share a node"
+            )
+        if self.cores <= 0:
+            raise ValueError("cores must be a positive integer")
+        if self.harness not in SUPPORTED_HARNESSES:
+            supported = ", ".join(sorted(SUPPORTED_HARNESSES))
+            raise ValueError(
+                f"harness '{self.harness}' is not wired yet; supported: {supported}"
+            )
+        if self.concurrency_levels:
+            for level in self.concurrency_levels.split(","):
+                if not level.strip().isdigit() or int(level) <= 0:
+                    raise ValueError(
+                        "concurrency_levels must be a comma-separated list of "
+                        "positive integers"
+                    )
+        if self.kubeconfig is not None and not self.kubeconfig.exists():
+            raise ValueError(f"kubeconfig not found: {self.kubeconfig}")
+        if self.llmdbenchmark_repo is not None:
+            if not self.llmdbenchmark_repo.is_dir():
+                raise ValueError(
+                    f"llmdbenchmark_repo not found: {self.llmdbenchmark_repo}"
+                )
+        elif not self.dry_run and not Path(self.spec).exists():
+            raise ValueError(
+                "llmdbenchmark_repo is required when spec is not an absolute "
+                "path; set LLMDBENCHMARK_REPO or --llmdbenchmark-repo"
+            )
+
+
+def build_cluster_config(cfg: LlmDBenchmarkConfig) -> dict[str, Any]:
+    """Build the llm-d-benchmark cluster-config for a CPU run."""
+    return {
+        "storage": {
+            "workloadPvc": {
+                "accessModes": ["ReadWriteMany"],
+                "storageClassName": cfg.storage_class,
+            },
+            "modelPvc": {
+                "accessModes": ["ReadWriteMany"],
+                "storageClassName": cfg.storage_class,
+            },
+        },
+        "harness": {
+            "serviceAccount": cfg.service_account,
+            "runAsUser": cfg.run_as_user,
+            "resources": {
+                "cpu": str(cfg.cores),
+                "memory": "16Gi",
+            },
+            "nodeSelector": {
+                "kubernetes.io/hostname": cfg.harness_node,
+            },
+        },
+        "dataAccess": {
+            "serviceAccount": cfg.service_account,
+            "runAsUser": cfg.run_as_user,
+        },
+        "vllmCommon": {
+            "cacheMountPath": "",
+        },
+        "standalone": {
+            "nodeSelector": {
+                "kubernetes.io/hostname": cfg.dut_node,
+            },
+            "resources": {
+                "limits": {
+                    "cpu": str(cfg.cores),
+                    "memory": "32Gi",
+                },
+                "requests": {
+                    "cpu": str(cfg.cores),
+                    "memory": "32Gi",
+                },
+            },
+        },
+    }
+
+
+def build_inference_perf_profile(cfg: LlmDBenchmarkConfig) -> str:
+    """Build an inference-perf profile with llm-d render placeholders.
+
+    ``llm-d-benchmark`` replaces the ``REPLACE_ENV_*`` values with the
+    detected endpoint and deployed model before starting the harness.
+    """
+    loadgen = InferencePerfLoadGen()
+    loadgen_config = LoadGenConfig(
+        target_url="REPLACE_ENV_LLMDBENCH_HARNESS_STACK_ENDPOINT_URL",
+        model="REPLACE_ENV_LLMDBENCH_DEPLOY_CURRENT_MODEL",
+        workload_type=cfg.workload,
+        max_requests=cfg.max_requests,
+        max_seconds=cfg.max_seconds,
+        output_path="/workspace",
+        extra_args={
+            "concurrency_levels": cfg.concurrency_levels,
+        },
+    )
+    files = loadgen.get_config_files(loadgen_config)
+    return files[loadgen.CONFIG_FILENAME]
+
+
+def _resolved_bin(cfg: LlmDBenchmarkConfig) -> str:
+    """Resolve the llmdbenchmark executable."""
+    candidate = Path(cfg.llmdbenchmark_bin)
+    if candidate.is_absolute() or os.sep in cfg.llmdbenchmark_bin:
+        return str(candidate)
+    if cfg.llmdbenchmark_repo is not None:
+        venv_bin = cfg.llmdbenchmark_repo / ".venv" / "bin" / "llmdbenchmark"
+        if venv_bin.exists():
+            return str(venv_bin)
+    return cfg.llmdbenchmark_bin
+
+
+def build_commands(
+    cfg: LlmDBenchmarkConfig,
+    profile_path: Path,
+    cluster_config_path: Path,
+) -> list[list[str]]:
+    """Build the standup/run/teardown commands for one CPU run."""
+    base = [
+        _resolved_bin(cfg),
+        "--spec",
+        cfg.spec,
+        "--workspace",
+        str(cfg.workspace),
+    ]
+    common = [
+        "-p",
+        cfg.namespace,
+        "-t",
+        "standalone",
+        "--cluster-config",
+        str(cluster_config_path),
+    ]
+    if cfg.kubeconfig is not None:
+        common.extend(["--kubeconfig", str(cfg.kubeconfig)])
+
+    commands: list[list[str]] = []
+    if not cfg.reuse_dut:
+        commands.append(
+            base
+            + ["standup"]
+            + common
+            + ["-m", cfg.model, "--no-monitoring", "--skip-smoketest"]
+        )
+
+    run_cmd = (
+        base
+        + ["run"]
+        + common
+        + [
+            "-l",
+            cfg.harness,
+            "--workload-file-path",
+            str(profile_path),
+            "--wait-timeout",
+            str(cfg.wait_timeout),
+        ]
+    )
+    if cfg.run_budget is not None:
+        run_cmd.extend(["--run-budget", str(cfg.run_budget)])
+    commands.append(run_cmd)
+
+    if cfg.teardown:
+        commands.append(base + ["teardown"] + common)
+    return commands
+
+
+def _run_command(cfg: LlmDBenchmarkConfig, command: list[str]) -> None:
+    """Print and execute one llmdbenchmark command."""
+    print("+ " + shlex.join(command), flush=True)
+    env = os.environ.copy()
+    if cfg.kubeconfig is not None:
+        env["KUBECONFIG"] = str(cfg.kubeconfig)
+    cwd = str(cfg.llmdbenchmark_repo) if cfg.llmdbenchmark_repo else None
+    subprocess.run(command, cwd=cwd, env=env, check=True)
+
+
+def _write_inputs(
+    cfg: LlmDBenchmarkConfig,
+    workspace: Path,
+) -> tuple[Path, Path]:
+    """Write the generated profile and cluster-config."""
+    workspace.mkdir(parents=True, exist_ok=True)
+
+    profile_path = workspace / f"profile-{cfg.harness}.yaml"
+    profile_path.write_text(build_inference_perf_profile(cfg))
+
+    cluster_config_path = workspace / "cluster-config.yaml"
+    cluster_config_path.write_text(
+        yaml.safe_dump(build_cluster_config(cfg), sort_keys=False)
+    )
+    return profile_path, cluster_config_path
+
+
+def _find_run_dirs(workspace: Path) -> list[Path]:
+    """Return the directories containing BR0.2 reports."""
+    reports = sorted(workspace.rglob("benchmark_report_v0.2*"))
+    return sorted({path.parent for path in reports})
+
+
+def _normalize_results(cfg: LlmDBenchmarkConfig, destination: Path) -> None:
+    """Normalize copied BR0.2 reports (CPU hardware + GuideLLM TPOT)."""
+    script = normalizer_path()
+    if not script.exists():
+        raise RuntimeError(f"BR0.2 normalizer not found: {script}")
+
+    command = [
+        sys.executable,
+        str(script),
+        "--input",
+        str(destination),
+        "--in-place",
+        "--accelerator-count",
+        str(cfg.accelerator_count),
+        "--replicas",
+        str(cfg.replicas),
+    ]
+    if cfg.hardware:
+        command.extend(["--hardware", cfg.hardware])
+    if cfg.machine_type:
+        command.extend(["--machine-type", cfg.machine_type])
+    subprocess.run(command, check=True)
+
+
+def _copy_results(cfg: LlmDBenchmarkConfig, run_dirs: list[Path]) -> Path:
+    """Copy harness results into the existing results/llm layout."""
+    timestamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    model_safe = cfg.model.replace("/", "__")
+    root = cfg.results_dir or results_root()
+    destination = (
+        root
+        / model_safe
+        / f"{cfg.workload}-llmd-{timestamp}"
+        / f"{cfg.cores}cores"
+    )
+    destination.mkdir(parents=True, exist_ok=True)
+
+    for run_dir in run_dirs:
+        shutil.copytree(run_dir, destination / run_dir.name, dirs_exist_ok=True)
+
+    metadata = {
+        "test_run_id": f"{cfg.workload}-llmd-{timestamp}",
+        "model": cfg.model,
+        "test_model": cfg.model,
+        "workload": cfg.workload,
+        "core_config_name": f"{cfg.cores}cores",
+        "core_count": cfg.cores,
+        "loadgen": cfg.harness.replace("-", "_"),
+        "execution_backend": "llm-d-benchmark",
+        "platform": "kubernetes",
+        "namespace": cfg.namespace,
+        "dut_node": cfg.dut_node,
+        "harness_node": cfg.harness_node,
+        "hardware": cfg.hardware or "unknown",
+        "timestamp": timestamp,
+    }
+    (destination / "test-metadata.json").write_text(
+        json.dumps(metadata, indent=2) + "\n"
+    )
+    return destination
+
+
+def run(cfg: LlmDBenchmarkConfig) -> Path:
+    """Run one CPU benchmark through llm-d-benchmark.
+
+    Returns:
+        The result directory under ``results/llm``.
+    """
+    cfg.validate()
+    workspace = cfg.workspace or Path(
+        tempfile.mkdtemp(prefix="llmdbench-cpueval-")
+    )
+    cfg.workspace = workspace
+    profile_path, cluster_config_path = _write_inputs(cfg, workspace)
+    commands = build_commands(cfg, profile_path, cluster_config_path)
+
+    if cfg.dry_run:
+        print(f"profile: {profile_path}")
+        print(f"cluster-config: {cluster_config_path}")
+        for command in commands:
+            print("+ " + shlex.join(command))
+        return workspace
+
+    for command in commands:
+        _run_command(cfg, command)
+
+    run_dirs = _find_run_dirs(workspace)
+    if not run_dirs:
+        raise RuntimeError(
+            "llm-d-benchmark finished but produced no BR0.2 reports under "
+            f"{workspace}; inspect {workspace / 'logs'} for details"
+        )
+
+    destination = _copy_results(cfg, run_dirs)
+    _normalize_results(cfg, destination)
+    return destination
+
+
+def _parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Run a CPU benchmark through llm-d-benchmark.",
+    )
+    parser.add_argument("--model", required=True, help="Model ID")
+    parser.add_argument("--dut-node", required=True, help="DUT node hostname")
+    parser.add_argument(
+        "--harness-node",
+        required=True,
+        help="Traffic-generator node hostname",
+    )
+    parser.add_argument(
+        "--workload",
+        default=DEFAULT_WORKLOAD,
+        help=f"Workload type (default: {DEFAULT_WORKLOAD})",
+    )
+    parser.add_argument(
+        "--cores",
+        type=int,
+        default=DEFAULT_CORES,
+        help=f"CPU cores for the DUT and harness (default: {DEFAULT_CORES})",
+    )
+    parser.add_argument(
+        "--harness",
+        default=DEFAULT_HARNESS,
+        choices=sorted(SUPPORTED_HARNESSES),
+        help=f"Load generator (default: {DEFAULT_HARNESS})",
+    )
+    parser.add_argument("--namespace", default=DEFAULT_NAMESPACE)
+    parser.add_argument("--storage-class", default=DEFAULT_STORAGE_CLASS)
+    parser.add_argument("--service-account", default=DEFAULT_SERVICE_ACCOUNT)
+    parser.add_argument(
+        "--run-as-user",
+        type=int,
+        default=DEFAULT_RUN_AS_USER,
+    )
+    parser.add_argument("--hardware", help="Hardware label for BR0.2 reports")
+    parser.add_argument("--machine-type", help="Machine type for BR0.2 reports")
+    parser.add_argument("--accelerator-count", type=int, default=1)
+    parser.add_argument("--replicas", type=int, default=1)
+    parser.add_argument(
+        "--concurrency-levels",
+        default=DEFAULT_CONCURRENCY_LEVELS,
+        help=f"Comma-separated inference-perf concurrency levels (default: {DEFAULT_CONCURRENCY_LEVELS})",
+    )
+    parser.add_argument(
+        "--max-seconds",
+        type=int,
+        default=DEFAULT_MAX_SECONDS,
+    )
+    parser.add_argument(
+        "--max-requests",
+        type=int,
+        default=DEFAULT_MAX_REQUESTS,
+    )
+    parser.add_argument(
+        "--wait-timeout",
+        type=int,
+        default=DEFAULT_WAIT_TIMEOUT,
+    )
+    parser.add_argument("--run-budget", type=int)
+    parser.add_argument("--spec", default=DEFAULT_SPEC)
+    parser.add_argument(
+        "--llmdbenchmark-bin",
+        default=os.getenv("LLMDBENCHMARK_BIN", "llmdbenchmark"),
+    )
+    parser.add_argument(
+        "--llmdbenchmark-repo",
+        type=Path,
+        default=(
+            Path(os.environ["LLMDBENCHMARK_REPO"])
+            if os.getenv("LLMDBENCHMARK_REPO")
+            else None
+        ),
+    )
+    parser.add_argument(
+        "--kubeconfig",
+        type=Path,
+        default=(
+            Path(os.environ["KUBECONFIG"])
+            if os.getenv("KUBECONFIG")
+            else None
+        ),
+    )
+    parser.add_argument("--workspace", type=Path)
+    parser.add_argument("--results-dir", type=Path)
+    parser.add_argument(
+        "--reuse-dut",
+        action="store_true",
+        help="Skip standup and run against an existing deployment",
+    )
+    parser.add_argument(
+        "--teardown",
+        action="store_true",
+        help="Tear down the deployment after the run",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Write inputs and print commands without executing",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: Optional[list[str]] = None) -> int:
+    args = _parse_args(argv)
+    cfg = LlmDBenchmarkConfig(
+        model=args.model,
+        dut_node=args.dut_node,
+        harness_node=args.harness_node,
+        workload=args.workload,
+        cores=args.cores,
+        harness=args.harness,
+        namespace=args.namespace,
+        storage_class=args.storage_class,
+        service_account=args.service_account,
+        run_as_user=args.run_as_user,
+        hardware=args.hardware,
+        machine_type=args.machine_type,
+        accelerator_count=args.accelerator_count,
+        replicas=args.replicas,
+        concurrency_levels=args.concurrency_levels,
+        max_seconds=args.max_seconds,
+        max_requests=args.max_requests,
+        wait_timeout=args.wait_timeout,
+        run_budget=args.run_budget,
+        spec=args.spec,
+        llmdbenchmark_bin=args.llmdbenchmark_bin,
+        llmdbenchmark_repo=args.llmdbenchmark_repo,
+        kubeconfig=args.kubeconfig,
+        workspace=args.workspace,
+        results_dir=args.results_dir,
+        reuse_dut=args.reuse_dut,
+        teardown=args.teardown,
+        dry_run=args.dry_run,
+    )
+    try:
+        result = run(cfg)
+    except (ValueError, RuntimeError, subprocess.CalledProcessError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    print(f"results: {result}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

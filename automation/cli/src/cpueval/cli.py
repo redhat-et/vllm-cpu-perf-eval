@@ -255,6 +255,7 @@ def _execute_suite(
     ansible_arg: Optional[List[str]],
     dry_run: bool,
     skip_doctor: bool,
+    execution_backend: str = "legacy",
 ) -> None:
     registry = SuiteRegistry()
     suite_obj = registry.get_suite(suite)
@@ -272,8 +273,19 @@ def _execute_suite(
         console.print("Use --model to specify a single model.")
         raise typer.Exit(1)
 
-    # Run doctor unless skipped or dry-run
-    if not skip_doctor and not dry_run:
+    if execution_backend not in {"legacy", "llm-d-benchmark"}:
+        console.print(
+            f"[red]Unknown execution backend: {execution_backend}[/red]"
+        )
+        console.print(
+            "Use 'legacy' (default) or 'llm-d-benchmark'."
+        )
+        raise typer.Exit(1)
+
+    # Run doctor unless skipped or dry-run. The llm-d-benchmark backend
+    # validates its own inputs and talks to a cluster, so the host-based
+    # doctor is not the right pre-flight check there.
+    if not skip_doctor and not dry_run and execution_backend == "legacy":
         console.print("[cyan]Running pre-flight checks...[/cyan]")
         doctor_exit = run_doctor(no_ping=True)
         if doctor_exit != 0:
@@ -459,6 +471,34 @@ def _execute_suite(
     if final_vars.get("vllm_cpus"):
         final_vars.pop("vllm_cpu_start", None)
 
+    # llm-d-benchmark migration backend. The first slice wires the
+    # concurrent-load suite through the shared wrapper.
+    if execution_backend == "llm-d-benchmark":
+        from cpueval.llm_d_benchmark_runner import (
+            run_llm_d_benchmark_suite,
+        )
+
+        try:
+            exit_code = run_llm_d_benchmark_suite(
+                suite,
+                final_vars,
+                dry_run=dry_run,
+            )
+        except ValueError as exc:
+            console.print(f"[red]Error: {exc}[/red]")
+            raise typer.Exit(1)
+
+        if exit_code == 0 and not dry_run:
+            result_dir = find_latest_suite_result(suite, model=model)
+            save_last_run_hint(suite, model, result_dir)
+            if result_dir:
+                console.print(f"\n[green]✓ Results saved to: {result_dir}[/green]")
+                console.print("\nView results:")
+                console.print("  cpueval results --last")
+                console.print("  cpueval dashboard start\n")
+
+        raise typer.Exit(exit_code)
+
     # Execute based on runner type
     if suite_obj.runner == "ansible":
         exit_code = run_ansible(suite_obj.target, final_vars, ansible_arg or [], dry_run=dry_run)
@@ -617,6 +657,11 @@ def main(
     ansible_arg: Optional[List[str]] = typer.Option(None, "--ansible-arg", help="Raw ansible-playbook args (repeatable)"),
     dry_run: bool = typer.Option(False, "--dry-run", help="Print command without running"),
     skip_doctor: bool = typer.Option(False, "--skip-doctor", help="Skip pre-run health check"),
+    execution_backend: str = typer.Option(
+        "legacy",
+        "--execution-backend",
+        help="Execution backend: legacy (Ansible/scripts) or llm-d-benchmark",
+    ),
 ):
     """cpueval - Thin CLI wrapper over Ansible CPU automation.
 
@@ -662,6 +707,7 @@ def main(
         ansible_arg=ansible_arg,
         dry_run=dry_run,
         skip_doctor=skip_doctor,
+        execution_backend=execution_backend,
     )
 
 
@@ -935,6 +981,11 @@ def run(
     ansible_arg: Optional[List[str]] = typer.Option(None, "--ansible-arg", help="Raw ansible-playbook args (repeatable)"),
     dry_run: bool = typer.Option(False, "--dry-run", help="Print command without running"),
     skip_doctor: bool = typer.Option(False, "--skip-doctor", help="Skip pre-run health check"),
+    execution_backend: str = typer.Option(
+        "legacy",
+        "--execution-backend",
+        help="Execution backend: legacy (Ansible/scripts) or llm-d-benchmark",
+    ),
 ):
     """Run a test suite (alias; prefer: cpueval --suite …)."""
     _execute_suite(
@@ -971,6 +1022,7 @@ def run(
         ansible_arg=ansible_arg,
         dry_run=dry_run,
         skip_doctor=skip_doctor,
+        execution_backend=execution_backend,
     )
 
 
