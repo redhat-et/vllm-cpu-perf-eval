@@ -50,7 +50,6 @@ Central index for the vLLM CPU Performance Evaluation framework.
 | [methodology/overview.md](methodology/overview.md) | Testing approach |
 | [methodology/metrics.md](methodology/metrics.md) | Metric definitions |
 | [methodology/reporting.md](methodology/reporting.md) | Result formats |
-| [methodology/kubernetes-integration.md](methodology/kubernetes-integration.md) | Kubernetes/OpenShift phased plan |
 | [dashboards-quickstart.md](dashboards-quickstart.md) | Streamlit visualization |
 | [mlflow.md](mlflow.md) | Experiment tracking |
 | [terminal-results-viewer.md](terminal-results-viewer.md) | CLI results viewer |
