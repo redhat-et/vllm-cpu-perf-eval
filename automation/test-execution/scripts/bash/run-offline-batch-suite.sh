@@ -78,8 +78,12 @@ MODEL_QUANTIZED_W8A8="$MODEL_LLAMA_W8A8"
 MODEL_QUANTIZED_W4A16="$MODEL_LLAMA_W4A16"
 
 # Container image (can be overridden via environment variable)
-DEFAULT_VLLM_CONTAINER_IMAGE="docker.io/vllm/vllm-openai-cpu:v0.25.1"
+DEFAULT_VLLM_CONTAINER_IMAGE="docker.io/vllm/vllm-openai-cpu:v0.35.0"
+# vLLM v0.35.0 removed the sonnet dataset, so sonnet runs default to v0.25.1.
+DEFAULT_SONNET_VLLM_CONTAINER_IMAGE="docker.io/vllm/vllm-openai-cpu:v0.25.1"
+VLLM_CONTAINER_IMAGE_EXPLICIT="${VLLM_CONTAINER_IMAGE:-}"
 VLLM_CONTAINER_IMAGE="${VLLM_CONTAINER_IMAGE:-$DEFAULT_VLLM_CONTAINER_IMAGE}"
+OFFLINE_BATCH_SONNET_VLLM_CONTAINER_IMAGE="${OFFLINE_BATCH_SONNET_VLLM_CONTAINER_IMAGE:-$DEFAULT_SONNET_VLLM_CONTAINER_IMAGE}"
 
 # Timeout configuration (can be overridden via environment variable)
 # Base timeout in seconds + per-prompt overhead
@@ -179,8 +183,13 @@ EXAMPLES:
 
 ENVIRONMENT VARIABLES:
   VLLM_CONTAINER_IMAGE    Override vLLM container image
-                          Default: docker.io/vllm/vllm-openai-cpu:v0.25.1
+                          Default: docker.io/vllm/vllm-openai-cpu:v0.35.0
                           RHAIIS: export VLLM_CONTAINER_IMAGE=registry.redhat.io/rhaii/vllm-cpu-rhel9:3.4.0
+  OFFLINE_BATCH_SONNET_VLLM_CONTAINER_IMAGE
+                          Override the image used for sonnet runs
+                          Default: docker.io/vllm/vllm-openai-cpu:v0.25.1
+                          (vLLM v0.35.0 removed the sonnet dataset)
+                          Ignored when VLLM_CONTAINER_IMAGE is set explicitly.
 
 REDHATAI MODELS (Intel Xeon Compatible):
   RedHatAI/TinyLlama-1.1B-Chat-v1.0-pruned2.4
@@ -220,6 +229,13 @@ run_ansible_with_timeout() {
     local attempt=1
     local max_attempts=$((MAX_RETRIES + 1))
 
+    # sonnet was removed from vLLM v0.35.0, so use the v0.25.1 image unless the
+    # caller pinned a specific image via VLLM_CONTAINER_IMAGE.
+    local container_image="$VLLM_CONTAINER_IMAGE"
+    if [[ -z "$VLLM_CONTAINER_IMAGE_EXPLICIT" && "$dataset" == "sonnet" ]]; then
+        container_image="$OFFLINE_BATCH_SONNET_VLLM_CONTAINER_IMAGE"
+    fi
+
     # Parallel instance overrides — set env vars to run multiple instances
     # simultaneously on the same host (each with its own container, port, NUMA nodes):
     #   VLLM_CONTAINER_NAME=vllm-0 VLLM_PORT=8000 VLLM_NUMA_NODES="0,1" ./run-offline-batch-suite.sh use-cases
@@ -258,7 +274,7 @@ run_ansible_with_timeout() {
                 -e "dataset_name=$dataset" \
                 -e "num_prompts=$num_prompts" \
                 -e "requested_cores=$cores" \
-                -e "vllm_container_image=$VLLM_CONTAINER_IMAGE" \
+                -e "vllm_container_image=$container_image" \
                 "${parallel_args[@]}" \
                 "$@" || exit_code=$?
         else
@@ -267,7 +283,7 @@ run_ansible_with_timeout() {
                 -e "dataset_name=$dataset" \
                 -e "num_prompts=$num_prompts" \
                 -e "requested_cores=$cores" \
-                -e "vllm_container_image=$VLLM_CONTAINER_IMAGE" \
+                -e "vllm_container_image=$container_image" \
                 "${parallel_args[@]}" \
                 "$@" || exit_code=$?
         fi

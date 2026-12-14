@@ -1,44 +1,47 @@
 #!/bin/bash
 # ==============================================================================
-# Patch vLLM v0.25.1 for Granite-4.0 hybrid model support
+# Patch vLLM v0.25.x for Granite-4.0 hybrid model support (legacy)
 # ==============================================================================
-# vLLM v0.25.1 does not recognize the 'full_attention' and 'linear_attention'
+# vLLM v0.25.x does not recognize the 'full_attention' and 'linear_attention'
 # layer types used by Granite-4.0 models with HuggingFace Transformers >= 5.13.0.
-# This was fixed upstream in vLLM PR #47867 but has not yet been released.
+# This was fixed upstream in vLLM PR #47867 (vLLM > v0.25.1).
 #
-# This script extracts granitemoehybrid.py from the container image, applies
-# the fix, and writes it to a local path for volume-mounting into the container.
-#
-# TODO: Remove this patch once vLLM > v0.25.1 is released with PR #47867.
+# The script auto-detects the module path inside the image, so it is safe to
+# call with newer images: if the fix is already present it exits without
+# writing an overlay. The v0.25.x-specific code path is retained for users
+# who explicitly pin the older image.
 #
 # Usage:
 #   ./patch-vllm-granite-hybrid.sh [options]
 #
 # Options:
 #   --output-dir DIR         Directory for patched file (default: /tmp/vllm-patch)
-#   --container-image IMAGE  vLLM container image (default: docker.io/vllm/vllm-openai-cpu:v0.25.1)
+#   --container-image IMAGE  vLLM container image (default: docker.io/vllm/vllm-openai-cpu:v0.35.0)
 #   --check                  Check if patch is needed; also removes any stale overlay.
 #                            Exit 0 if patch needed, 1 if not.
 #   -h, --help               Show this help
 #
-# The patched file should be mounted into the container:
+# The patched file should be mounted into the container at the auto-detected
+# path printed by the script, for example:
 #   podman run ... \
-#     -v /tmp/vllm-patch/granitemoehybrid.py:/opt/venv/lib/python3.12/site-packages/vllm/model_executor/models/granitemoehybrid.py:z \
+#     -v /tmp/vllm-patch/granitemoehybrid.py:<resolved module path>:z \
 #     ...
 # ==============================================================================
 
 set -euo pipefail
 
 OUTPUT_DIR="/tmp/vllm-patch"
-CONTAINER_IMAGE="${VLLM_CONTAINER_IMAGE:-docker.io/vllm/vllm-openai-cpu:v0.25.1}"
+CONTAINER_IMAGE="${VLLM_CONTAINER_IMAGE:-docker.io/vllm/vllm-openai-cpu:v0.35.0}"
 CHECK_ONLY=false
-CONTAINER_PATH="/opt/venv/lib/python3.12/site-packages/vllm/model_executor/models/granitemoehybrid.py"
+# Optional override; normally resolved from the image so Python minor versions
+# (3.12 in v0.25.x, 3.14 in v0.35+) do not break the patch helper.
+CONTAINER_PATH="${VLLM_GRANITE_MODULE_PATH:-}"
 
 usage() {
     echo "Usage: $0 [--output-dir DIR] [--container-image IMAGE] [--check]"
     echo ""
-    echo "Patches vLLM v0.25.1 to support Granite-4.0 hybrid models."
-    echo "TODO: Remove once vLLM > v0.25.1 ships with PR #47867."
+    echo "Patches vLLM v0.25.x to support Granite-4.0 hybrid models."
+    echo "No-op on vLLM > v0.25.1, which includes PR #47867."
 }
 
 while [[ $# -gt 0 ]]; do
@@ -63,6 +66,24 @@ resolve_image_id() {
     "${ENGINE}" image inspect --format '{{.Id}}' "$1" 2>/dev/null || echo "$1"
 }
 
+# Locate granitemoehybrid.py inside the image without assuming a Python version.
+resolve_container_path() {
+    if [[ -n "${CONTAINER_PATH}" ]]; then
+        return 0
+    fi
+    CONTAINER_PATH=$(
+        "${ENGINE}" run --rm --entrypoint sh "${CONTAINER_IMAGE}" -c \
+            "find /opt /usr/local /usr/lib -path '*/vllm/model_executor/models/granitemoehybrid.py' -print -quit 2>/dev/null" \
+            2>/dev/null || true
+    )
+    CONTAINER_PATH="${CONTAINER_PATH//$'\r'/}"
+    if [[ -z "${CONTAINER_PATH}" ]]; then
+        echo "ERROR: Could not locate granitemoehybrid.py in ${CONTAINER_IMAGE}" >&2
+        return 2
+    fi
+    echo "Resolved module path: ${CONTAINER_PATH}"
+}
+
 assert_output_dir_safe() {
     local dir="$1"
     if [[ ! -e "${dir}" ]]; then
@@ -84,6 +105,7 @@ assert_output_dir_safe() {
 
 check_needed() {
     local content
+    resolve_container_path || return $?
     if ! content=$("${ENGINE}" run --rm --entrypoint cat "${CONTAINER_IMAGE}" "${CONTAINER_PATH}"); then
         echo "ERROR: Failed to inspect ${CONTAINER_PATH} in ${CONTAINER_IMAGE}" >&2
         return 2
@@ -147,6 +169,7 @@ mkdir -p "${OUTPUT_DIR}"
 chmod 700 "${OUTPUT_DIR}"
 assert_output_dir_safe "${OUTPUT_DIR}"
 
+resolve_container_path || exit $?
 echo "Extracting granitemoehybrid.py from ${CONTAINER_IMAGE}..."
 "${ENGINE}" run --rm --entrypoint cat "${CONTAINER_IMAGE}" "${CONTAINER_PATH}" \
     > "${OUTPUT_DIR}/granitemoehybrid.py"

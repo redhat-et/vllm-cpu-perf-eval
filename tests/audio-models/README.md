@@ -5,28 +5,19 @@ Comprehensive test suite for evaluating audio model performance on vLLM CPU depl
 
 ## ⚠️ Known Issues
 
-**vLLM v0.25.1 CPU Compatibility**
+**vLLM >= 0.34: Model Runner V1 removed**
 
-vLLM v0.25.1 V1 engine has CPU regressions for encoder-decoder models (Whisper). **Workaround:** Disable V1 engine using environment variable:
+vLLM v0.25.1's V1 engine had CPU regressions for encoder-decoder models
+(Whisper), which was worked around with `VLLM_USE_V2_MODEL_RUNNER=0`. That
+workaround is **obsolete and unsafe on v0.34+**: Model Runner V1 was removed,
+and setting the variable now fails at startup.
 
-```bash
-# When using v0.25.1, add to vllm_env_vars in playbook:
-VLLM_USE_V2_MODEL_RUNNER: "0"
+The suite default is now vLLM v0.35.0, so do **not** set
+`VLLM_USE_V2_MODEL_RUNNER`. If you intentionally pin v0.25.x, set it only for
+that image.
 
-# Or via Ansible extra vars:
--e '{"vllm_env_vars": {"VLLM_USE_V2_MODEL_RUNNER": "0"}}'
-
-# Alternative: Use v0.20.0 (works but older)
-export VLLM_CONTAINER_IMAGE=docker.io/vllm/vllm-openai-cpu:v0.20.0
-```
-
-**Issues in v0.25.1 V1 engine:**
-1. `pin_memory=True` crash in `encoder_decoder.py` (fix submitted upstream)
-2. Triton GPU kernel compilation failures on CPU in sampling path
-
-**Status:** Workaround verified working. Reported to Intel vLLM team.
-
-**TODO:** Update once Intel fixes V1 engine CPU support. Test whisper-tiny before removing workaround.
+**Validation note:** run a short whisper-tiny smoke test after changing the
+default image to confirm encoder-decoder audio support on your CPU platform.
 
 ## Overview
 
@@ -113,7 +104,7 @@ Plus comprehensive coverage of scalability, format impact, and sustained load be
 
 3. **Container runtime:**
    - Podman installed on load generator host
-   - GuideLLM runs in container (ghcr.io/vllm-project/guidellm:v0.8.1)
+   - GuideLLM runs in container (ghcr.io/vllm-project/guidellm:0.9.0)
    - No need to install guidellm on host
 
 ### Run Your First Test
@@ -377,7 +368,7 @@ Examples:
 
 **Default behavior (containerized):**
 - vLLM runs in container (podman)
-- GuideLLM runs in container (ghcr.io/vllm-project/guidellm:v0.6.0)
+- GuideLLM runs in container (ghcr.io/vllm-project/guidellm:0.9.0)
 - Requires sudo access for container management
 
 **Override for non-root execution:**
@@ -482,7 +473,7 @@ Real-time factor: 0.125 (8x faster than real-time)
 **Issue:** GuideLLM container image pull fails
 ```bash
 # Solution: Check container registry access
-podman pull ghcr.io/vllm-project/guidellm:v0.6.0
+podman pull ghcr.io/vllm-project/guidellm:0.9.0
 
 # Or set custom image
 export GUIDELLM_CONTAINER_IMAGE=your-registry/guidellm:tag

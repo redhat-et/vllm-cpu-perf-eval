@@ -446,11 +446,11 @@ When `scaleout_lmcache_backend=remote`, the role:
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
-| `scaleout_vllm_base_image` | `docker.io/vllm/vllm-openai-cpu:v0.32.0` | Upstream registry image (never overwritten by role tasks) |
+| `scaleout_vllm_base_image` | `docker.io/vllm/vllm-openai-cpu:v0.35.0` | Upstream registry image (never overwritten by role tasks) |
 | `scaleout_vllm_image` | `= scaleout_vllm_base_image` | Runtime image in the compose stack; overridden to `scaleout_lmcache_image_tag` when building |
 | `scaleout_lmcache_build_image` | `true` | Set `false` to skip the build and use `scaleout_vllm_image` as-is |
 | `scaleout_lmcache_image_tag` | `localhost/vllm-cpu-lmcache:<base-tag>-lmcache<version>` | Tag for the built image |
-| `scaleout_lmcache_version` | `0.5.5` | lmcache PyPI version to bake in |
+| `scaleout_lmcache_version` | `0.5.9` | lmcache PyPI version to bake in |
 
 The build runs **once** and is then cached.  If you upgrade the base vLLM image or pin
 a different lmcache version, delete the old image (`podman rmi localhost/vllm-cpu-lmcache:<base-tag>-lmcache<version>`)

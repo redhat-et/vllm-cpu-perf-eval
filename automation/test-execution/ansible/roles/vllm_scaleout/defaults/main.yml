@@ -31,7 +31,7 @@ scaleout_vllm_base_port: 8000
 # scaleout_vllm_base_image — upstream image pulled from the registry.  This
 # variable is NEVER overwritten by role tasks; it is always the upstream source.
 # Override to upgrade the vLLM version.
-scaleout_vllm_base_image: "docker.io/vllm/vllm-openai-cpu:v0.32.0"
+scaleout_vllm_base_image: "docker.io/vllm/vllm-openai-cpu:v0.35.0"
 # scaleout_vllm_image — the image actually used in the compose stack.  Starts
 # equal to scaleout_vllm_base_image but the LMCache build task overrides it to
 # the pre-built lmcache image (scaleout_lmcache_image_tag) when building.
@@ -130,7 +130,7 @@ scaleout_lmcache_build_image: true
 # Tag for the built image.  Defaults to vllm-cpu-lmcache:<base-image-tag>.
 scaleout_lmcache_image_tag: "localhost/vllm-cpu-lmcache:{{ scaleout_vllm_base_image | regex_replace('^.*:', '') }}-lmcache{{ scaleout_lmcache_version }}"
 # lmcache PyPI version to bake into the image.
-scaleout_lmcache_version: "0.5.5"
+scaleout_lmcache_version: "0.5.9"
 
 # LMCache cross-instance KV sharing
 #

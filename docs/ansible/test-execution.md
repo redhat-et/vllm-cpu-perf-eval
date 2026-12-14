@@ -376,7 +376,7 @@ ssh <dut-hostname> "podman logs vllm-server 2>&1 | grep -i zendnn"
 **Switch back to standard vLLM:**
 
 ```bash
-export VLLM_CONTAINER_IMAGE=docker.io/vllm/vllm-openai-cpu:v0.18.0
+export VLLM_CONTAINER_IMAGE=docker.io/vllm/vllm-openai-cpu:v0.35.0
 unset VLLM_CONTAINER_ENTRYPOINT
 ```
 

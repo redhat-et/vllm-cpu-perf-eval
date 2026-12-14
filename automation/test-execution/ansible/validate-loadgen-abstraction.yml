@@ -68,7 +68,12 @@
           - loadgen_output_format is defined
           - loadgen_output_format == "json"
           - loadgen_image is search("guidellm")
+          - loadgen_cmd | length > 0
           - "'run' in loadgen_cmd"
+          - "'--backend' in loadgen_cmd"
+          - "'--data' in loadgen_cmd"
+          - "'--profile' in loadgen_cmd"
+          - "'--output' in loadgen_cmd"
           - loadgen_cmd | join(' ') is search("kind=openai_http")
           - loadgen_cmd | join(' ') is search("kind=sweep")
         success_msg: "✓ GuideLLM configuration validated"
