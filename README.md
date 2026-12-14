@@ -103,7 +103,7 @@ control-machine and DUT setup.
 
 The default workflow uses Ansible and podman over SSH. Native pod-based
 execution on Kubernetes/OpenShift is planned; see the
-[Kubernetes/OpenShift integration plan](docs/methodology/kubernetes-integration.md)
+[Kubernetes/OpenShift integration plan](docs/design/kubernetes-integration.md)
 for the phased design and current status.
 
 ## Contributing
