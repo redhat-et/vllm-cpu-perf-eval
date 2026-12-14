@@ -3,10 +3,14 @@
 Status: **Proposed** — Phase 1 is implemented in PR #233. Phase 2 extends the
 same adapter and Ansible integration to the remaining upstream workload types.
 
+> The methodology page and smoke recipe in this document require the Phase 1
+> changes from PR #233.
+
 Related documents:
 
 - [Kubernetes/OpenShift integration plan](kubernetes-integration.md)
-- [inference-perf methodology](../methodology/inference-perf.md)
+- [inference-perf methodology](../methodology/inference-perf.md) (added in
+  PR #233)
 - [upstream inference-perf v0.7.1](https://github.com/kubernetes-sigs/inference-perf/tree/v0.7.1)
 
 ## Background
@@ -114,7 +118,8 @@ Goal: replay real production traces with controlled time scaling.
 
 Scope:
 
-- `data.type: trace_replay`.
+- `data.type: otel_trace_replay`, `weka_trace_replay`, or
+  `tracelab_trace_replay`; the load type is `trace_session_replay`.
 - Trace sources: local files, PVC/S3, OTel endpoint, Tracelab, Weka.
 - Trace conversion to the inference-perf replay graph.
 - Time-scaling and concurrency controls.
@@ -162,11 +167,16 @@ Phase 2 replaces this with a data/API builder matrix:
 | Workload family | `data.type` | `api.type` |
 | --- | --- | --- |
 | conversation replay | `conversation_replay` | `completion` or `chat` |
-| embeddings | `random` / `hf` | `embeddings` |
-| rerank | `random` / `hf` | `rerank` |
+| embeddings | `random` | `embeddings` |
+| rerank | `random` | `rerank` |
 | agentic | `synthetic_agentic` | `chat` or `completion` |
-| trace replay | `trace_replay` | `chat` or `completion` |
+| trace replay | `otel_trace_replay` / `weka_trace_replay` / `tracelab_trace_replay` (load type `trace_session_replay`) | `chat` or `completion` |
 | audio | multimodal source | model-specific |
+
+> inference-perf 0.7.1 does not accept `data.type: hf`. The adapter must not
+> emit it. Phase 2a uses `random` for synthetic input; Hugging Face datasets
+> require a converter or a validated `huggingface` source before they are
+> added to the matrix.
 
 Additional changes:
 
@@ -225,6 +235,9 @@ inference-perf. It requires an **amd64 Linux host** with:
 - network access to the Hugging Face Hub.
 
 Suggested smoke run:
+
+> This recipe requires the Phase 1 playbook and adapter from PR #233. Check
+> out that branch before running these commands.
 
 ```bash
 export DUT_HOSTNAME=<amd64-host>
