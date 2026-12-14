@@ -78,6 +78,39 @@ def test_profile_uses_llm_d_placeholders_and_concurrency(tmp_path):
     assert profile["server"]["type"] == "vllm"
 
 
+def test_guidellm_profile_uses_placeholders_and_workload_tokens(tmp_path):
+    cfg = _cfg(
+        tmp_path,
+        harness="guidellm",
+        workload="reasoning",
+        max_seconds=45,
+    )
+    profile_text = backend.build_guidellm_profile(cfg)
+
+    assert "REPLACE_ENV_LLMDBENCH_HARNESS_STACK_ENDPOINT_URL" in profile_text
+    assert "REPLACE_ENV_LLMDBENCH_DEPLOY_CURRENT_MODEL" in profile_text
+
+    profile = yaml.safe_load(profile_text)
+    spec = profile["spec"]
+    assert spec["backend"]["kind"] == "openai_http"
+    assert spec["constraints"][0]["seconds"] == 45
+    assert spec["data"][0]["output_tokens"] == 2048
+
+
+def test_guidellm_dry_run_writes_profile_and_harness_command(tmp_path, capsys):
+    cfg = _cfg(tmp_path, harness="guidellm")
+    workspace = backend.run(cfg)
+
+    profile_path = workspace / "profile-guidellm.yaml"
+    assert profile_path.is_file()
+    profile = yaml.safe_load(profile_path.read_text())
+    assert profile["spec"]["profile"]["kind"] == "constant"
+
+    output = capsys.readouterr().out
+    assert "-l guidellm" in output
+    assert "profile-guidellm.yaml" in output
+
+
 def test_commands_skip_standup_when_reusing_dut(tmp_path):
     cfg = _cfg(tmp_path, reuse_dut=True)
     cfg.workspace.mkdir()

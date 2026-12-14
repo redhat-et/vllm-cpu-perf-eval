@@ -58,7 +58,7 @@ DEFAULT_MAX_REQUESTS = 20
 DEFAULT_WAIT_TIMEOUT = 900
 DEFAULT_RUN_AS_USER = 0
 
-SUPPORTED_HARNESSES = {"inference-perf"}
+SUPPORTED_HARNESSES = {"inference-perf", "guidellm"}
 
 
 def repo_root() -> Path:
@@ -227,6 +227,58 @@ def build_inference_perf_profile(cfg: LlmDBenchmarkConfig) -> str:
     return files[loadgen.CONFIG_FILENAME]
 
 
+def build_guidellm_profile(cfg: LlmDBenchmarkConfig) -> str:
+    """Build a GuideLLM profile with llm-d render placeholders."""
+    token_defaults = {
+        "chat": (512, 512),
+        "interactive-chat": (512, 512),
+        "reasoning": (256, 2048),
+        "summarization": (512, 512),
+        "batch-summarization-rag": (512, 512),
+        "batch_generation": (512, 4096),
+        "batch-synthetic-data-generation": (512, 4096),
+    }
+    prompt_tokens, output_tokens = token_defaults.get(
+        cfg.workload, (512, 512)
+    )
+    profile = {
+        "spec": {
+            "backend": {
+                "kind": "openai_http",
+                "target": (
+                    "REPLACE_ENV_LLMDBENCH_HARNESS_STACK_ENDPOINT_URL"
+                ),
+                "model": "REPLACE_ENV_LLMDBENCH_DEPLOY_CURRENT_MODEL",
+                "request_format": "/v1/completions",
+            },
+            "profile": {
+                "kind": "constant",
+                "rate": 1,
+            },
+            "constraints": [
+                {
+                    "kind": "max_duration",
+                    "seconds": cfg.max_seconds,
+                }
+            ],
+            "data": [
+                {
+                    "kind": "synthetic_text",
+                    "prompt_tokens": prompt_tokens,
+                    "prompt_tokens_stdev": 10,
+                    "prompt_tokens_min": max(1, prompt_tokens - 50),
+                    "prompt_tokens_max": prompt_tokens + 50,
+                    "output_tokens": output_tokens,
+                    "output_tokens_stdev": 10,
+                    "output_tokens_min": max(1, output_tokens - 50),
+                    "output_tokens_max": output_tokens + 50,
+                }
+            ],
+        }
+    }
+    return yaml.safe_dump(profile, sort_keys=False)
+
+
 def _resolved_bin(cfg: LlmDBenchmarkConfig) -> str:
     """Resolve the llmdbenchmark executable."""
     candidate = Path(cfg.llmdbenchmark_bin)
@@ -312,7 +364,10 @@ def _write_inputs(
     workspace.mkdir(parents=True, exist_ok=True)
 
     profile_path = workspace / f"profile-{cfg.harness}.yaml"
-    profile_path.write_text(build_inference_perf_profile(cfg))
+    if cfg.harness == "guidellm":
+        profile_path.write_text(build_guidellm_profile(cfg))
+    else:
+        profile_path.write_text(build_inference_perf_profile(cfg))
 
     cluster_config_path = workspace / "cluster-config.yaml"
     cluster_config_path.write_text(
