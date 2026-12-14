@@ -8,7 +8,7 @@ for the vLLM CPU performance evaluation project.
 
 | File | Description |
 |------|-------------|
-| [kubernetes-integration.md](kubernetes-integration.md) | Phased Kubernetes/OpenShift integration plan |
+| [kubernetes-integration.md](kubernetes-integration.md) | llm-d-benchmark wrapper for Kubernetes/OpenShift execution |
 | [inference-perf-phase2.md](inference-perf-phase2.md) | inference-perf Phase 2 design (trace replay, agentic, embeddings, rerank, audio) |
 
 ## Available Decks

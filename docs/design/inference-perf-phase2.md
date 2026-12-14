@@ -1,16 +1,17 @@
 # inference-perf Phase 2 Design
 
-Status: **Proposed** — Phase 1 is implemented in PR #233. Phase 2 extends the
-same adapter and Ansible integration to the remaining upstream workload types.
+Status: **Proposed** — the Phase 1 workload catalog and adapter are carried
+forward by the llm-d-benchmark wrapper. Phase 2 extends the catalog and API
+surface to the remaining upstream workload types.
 
-> The methodology page and smoke recipe in this document require the Phase 1
-> changes from PR #233.
+> The Phase 2 workload recipes build on the Phase 1 catalog/adapter. The
+> Kubernetes execution path is the llm-d-benchmark wrapper described in the
+> integration plan; the host/Ansible path remains the legacy default.
 
 Related documents:
 
 - [Kubernetes/OpenShift integration plan](kubernetes-integration.md)
-- [inference-perf methodology](../methodology/inference-perf.md) (added in
-  PR #233)
+- [inference-perf workload catalog](https://github.com/kubernetes-sigs/inference-perf/tree/v0.7.1/workload-catalog)
 - [upstream inference-perf v0.7.1](https://github.com/kubernetes-sigs/inference-perf/tree/v0.7.1)
 
 ## Background
@@ -24,9 +25,10 @@ OpenAI completion API:
 - `batch-summarization-rag`
 - `batch-synthetic-data-generation`
 
-The adapter, CLI, Ansible role, metrics parser, and result collection are in
-place. Phase 2 expands the data and API surface without changing the Phase 1
-user experience.
+The workload catalog, adapter, metrics parser, and result normalization are
+carried forward by the llm-d-benchmark wrapper. The legacy Ansible role is not
+the migration target. Phase 2 expands the data and API surface without changing
+the Phase 1 user experience.
 
 ## Goals
 
@@ -191,6 +193,10 @@ Additional changes:
 
 ## Ansible changes
 
+> These are legacy host-path changes. The llm-d-benchmark wrapper reuses the
+> same workload catalog and is the preferred Kubernetes/OpenShift execution
+> path.
+
 - Add prefixed `inference_perf_*` server configs for:
   - embedding models,
   - rerank models,
@@ -215,8 +221,8 @@ Additional changes:
 
 ### Cluster E2E
 
-- Use the Kubernetes namespace and manifests from the Kubernetes integration
-  plan for vLLM server and load-generator Jobs.
+- Use the llm-d-benchmark CPU scenario and the wrapper described in the
+  Kubernetes integration plan.
 - Small models for each workstream:
   - generative: TinyLlama or equivalent,
   - embedding: a small BGE/E5 model,
@@ -236,8 +242,9 @@ inference-perf. It requires an **amd64 Linux host** with:
 
 Suggested smoke run:
 
-> This recipe requires the Phase 1 playbook and adapter from PR #233. Check
-> out that branch before running these commands.
+> This legacy host-path recipe is deferred until an amd64 Linux host is
+> available. The llm-d-benchmark wrapper is the preferred execution path for
+> Kubernetes and OpenShift.
 
 ```bash
 export DUT_HOSTNAME=<amd64-host>
