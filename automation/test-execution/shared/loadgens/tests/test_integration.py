@@ -717,6 +717,7 @@ class TestInferencePerfLoadGen:
     def test_parse_results_file(self, loadgen):
         """Test parsing a summary_lifecycle_metrics.json file."""
         results_data = {
+            "benchmark_time_seconds": 14.0,
             "load_summary": {"count": 30},
             "successes": {
                 "count": 28,
@@ -759,7 +760,33 @@ class TestInferencePerfLoadGen:
             assert metrics.latency_p99_ms == 3000.0
             assert metrics.ttft_mean_ms == 400.0
             assert metrics.tpot_mean_ms == 20.0
-            assert metrics.duration_seconds == 15.0
+            assert metrics.duration_seconds == 14.0
+        finally:
+            Path(results_path).unlink()
+
+    def test_parse_results_all_failed_duration_zero(self, loadgen):
+        """An all-failed run should report zero duration."""
+        results_data = {
+            "benchmark_time_seconds": 0.0,
+            "successes": {
+                "count": 0,
+                "throughput": {"requests_per_sec": 0.0},
+            },
+            "failures": {"count": 2},
+        }
+
+        with tempfile.NamedTemporaryFile(
+            mode="w", suffix=".json", delete=False
+        ) as f:
+            json.dump(results_data, f)
+            results_path = f.name
+
+        try:
+            metrics = loadgen.parse_results(results_path)
+            assert metrics.requests_total == 2
+            assert metrics.requests_successful == 0
+            assert metrics.requests_failed == 2
+            assert metrics.duration_seconds == 0.0
         finally:
             Path(results_path).unlink()
 
@@ -778,6 +805,9 @@ class TestInferencePerfLoadGen:
         metrics = loadgen.parse_results(str(tmp_path))
         assert metrics.requests_successful == 10
         assert metrics.throughput_rps == 1.0
+        # Older summaries without benchmark_time_seconds fall back to
+        # successful requests / throughput.
+        assert metrics.duration_seconds == 10.0
 
     def test_parse_results_missing(self, loadgen, tmp_path):
         """Test parsing a missing results path returns empty metrics."""

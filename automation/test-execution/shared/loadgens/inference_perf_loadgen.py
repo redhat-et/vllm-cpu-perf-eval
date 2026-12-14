@@ -312,9 +312,17 @@ class InferencePerfLoadGen(LoadGenerator):
         if tpot:
             metrics.tpot_mean_ms = _to_ms(tpot.get("mean"))
 
-        if metrics.throughput_rps > 0:
+        # Prefer the explicitly reported benchmark duration. Deriving it from
+        # requests/throughput overstates runs with failures because
+        # throughput_rps counts successful requests only.
+        benchmark_time = data.get("benchmark_time_seconds")
+        if benchmark_time is not None:
+            metrics.duration_seconds = float(benchmark_time or 0.0)
+        elif metrics.throughput_rps > 0:
+            # Backward-compatible fallback for summaries that predate the
+            # benchmark_time_seconds field.
             metrics.duration_seconds = (
-                metrics.requests_total / metrics.throughput_rps
+                metrics.requests_successful / metrics.throughput_rps
             )
 
         return metrics
