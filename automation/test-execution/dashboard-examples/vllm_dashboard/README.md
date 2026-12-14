@@ -6,13 +6,12 @@ Comprehensive performance analysis dashboard for vLLM CPU benchmarks.
 
 **Single URL Access**: All dashboards accessible from `http://localhost:8501`
 
-**Multiple Views**:
+**Views**:
 - 🏠 **Home** - Overview, quick start, system status
 - 📊 **Client Metrics** - GuideLLM LLM performance analysis
 - 🖥️ **Server Metrics** - vLLM server-side metrics
 - 📊 **Embedding Metrics** - Embedding model performance analysis
 - 📦 **Offline Batch** - vLLM bench throughput results
-- 🚀 **inference-perf** - Multi-stage inference-perf results
 - 📈 **BR0.2 Benchmark Reports** - Standardized llm-d-benchmark reports
 - 🎧 **Audio Metrics** - Audio-specific performance (ASR models)
 
@@ -141,33 +140,12 @@ an `llm-d-benchmark` workspace or at `results/llm`.
 
 > **Migration note**: generic LLM exploration is moving to **llm-d-prism**.
 > This page is a bridge so BR0.2 runs remain visible in the existing
-> dashboard. The GuideLLM Client Metrics and inference-perf pages are marked
-> transitional and remain for existing results.
+> dashboard. The GuideLLM Client Metrics page is marked transitional and
+> remains for existing results.
 >
 > Set the report root with the sidebar, `VLLM_DASHBOARD_BR_V0_2_RESULTS_DIR`,
 > or `results/llm`. Set the Prism URL with the sidebar or
 > `VLLM_DASHBOARD_PRISM_URL`.
-
-### 🚀 inference-perf
-
-**Source**: `summary_lifecycle_metrics.json` and `test-metadata.json` from the
-inference-perf load generator.
-
-> **Transitional**: inference-perf runs executed through `llm-d-benchmark`
-> emit BR0.2 reports; use the 📈 BR0.2 page and llm-d-prism for those.
-
-**Metrics**:
-- Requests/s, input/output/total tokens/s
-- TTFT, TPOT, request latency (mean/P50/P95/P99)
-- Success and failure counts
-- Tokens/s/core efficiency
-
-**Features**:
-- Model, workload, core-config, and run filters
-- Throughput, latency, outcome, and efficiency charts
-- Run details and raw summary paths
-- Coexists with the GuideLLM Client Metrics page
-
 ### 📊 Embedding Metrics
 
 **Source**: Embedding benchmark results or uploaded CSV files
