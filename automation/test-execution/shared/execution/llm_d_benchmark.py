@@ -608,6 +608,10 @@ def _find_data_access_pod(cfg: LlmDBenchmarkConfig) -> Optional[str]:
             if name:
                 return name
 
+    # Fallback for clusters where the label query returns nothing: match on
+    # the llm-d-benchmark data-access pod name. Ambiguous matches refuse to
+    # guess; llmdbenchmark_data_access_pod selects explicitly.
+    matches: list[str] = []
     result = _kubectl_capture(
         cfg,
         "-n",
@@ -621,7 +625,22 @@ def _find_data_access_pod(cfg: LlmDBenchmarkConfig) -> Optional[str]:
         for line in result.stdout.splitlines():
             name = line.removeprefix("pod/").strip()
             if "access-to-harness-data" in name:
-                return name
+                matches.append(name)
+    if len(matches) == 1:
+        print(
+            "warning: no pod labeled role=llm-d-benchmark-data-access; "
+            f"falling back to name match: {matches[0]}",
+            file=sys.stderr,
+        )
+        return matches[0]
+    if len(matches) > 1:
+        print(
+            "warning: multiple data-access pods found ("
+            + ", ".join(matches)
+            + "); set llmdbenchmark_data_access_pod to select one; "
+            "skipping PVC normalization",
+            file=sys.stderr,
+        )
     return None
 
 

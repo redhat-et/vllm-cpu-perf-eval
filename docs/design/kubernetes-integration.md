@@ -113,7 +113,7 @@ Inputs:
 | `kubeconfig` | Cluster credentials |
 | `spec` | `llm-d-benchmark` spec; default `examples/cpu` |
 | `standup_policy` | `group` (default), `combination`, or `reuse` DUT lifecycle |
-| `teardown` | Remove each managed DUT after its group/run |
+| `teardown` | Remove each managed DUT after its group/run; on mid-matrix failures see [Matrix failures and cleanup](../kubernetes-benchmarking.md#matrix-failures-and-cleanup) |
 | `model_context_length` | Scale workload prompts/outputs to the model context |
 | `dut_memory` | DUT memory request/limit (default `32Gi`) |
 | `vllm_gpu_memory_utilization` | vLLM KV-cache fraction (default `0.7`) |

@@ -2,6 +2,7 @@
 
 import os
 import re
+from pathlib import Path
 from typing import List, Optional
 
 import typer
@@ -151,6 +152,35 @@ def _result_model_hint(
         if candidate and candidate not in _PRESET_NAMES:
             return candidate
     return None
+
+
+def _llm_d_benchmark_model_hint(
+    model: Optional[str],
+    models: Optional[str],
+    final_vars: dict,
+    result_dir: Optional[Path],
+) -> Optional[str]:
+    """Pick the model saved in the last-run hint after a wrapper run.
+
+    ``--model`` wins so single-model invocations keep their exact hint.
+    Otherwise prefer the concrete model recorded in the newest result's
+    test-metadata.json — matrix presets such as ``--models tiny`` expand
+    into real model IDs — and fall back to the models/preset string the
+    user supplied.
+    """
+    if model:
+        return model
+    from cpueval.llm_d_benchmark_runner import result_model
+
+    metadata_model = result_model(result_dir)
+    if metadata_model:
+        return metadata_model
+    return (
+        models
+        or final_vars.get("models")
+        or final_vars.get("model")
+        or final_vars.get("test_model")
+    )
 
 
 def version_callback(value: bool):
@@ -490,14 +520,15 @@ def _execute_suite(
             raise typer.Exit(1)
 
         if exit_code == 0 and not dry_run:
-            from pathlib import Path
-
             results_root = Path(
                 final_vars.get("llmdbenchmark_results_dir")
                 or get_llm_results_dir()
             )
             result_dir = latest_result_dir(results_root)
-            save_last_run_hint(suite, model, result_dir)
+            model_hint = _llm_d_benchmark_model_hint(
+                model, models, final_vars, result_dir
+            )
+            save_last_run_hint(suite, model_hint, result_dir)
             if result_dir:
                 console.print(f"\n[green]✓ Results saved to: {result_dir}[/green]")
                 console.print("\nView results:")

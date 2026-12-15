@@ -121,6 +121,45 @@ Example dry-run counts for two workloads:
 | `combination` | 2 | 2 | 2 |
 | `reuse` | 0 | 2 | 0 |
 
+### Matrix failures and cleanup
+
+Teardown runs only for wrapper invocations that carry `--teardown`:
+
+- `group` (default): only the **last workload** of each `(model, cores)`
+  group.
+- `combination`: every model/core/workload combination.
+- `reuse`: never — teardown is ignored.
+
+Within one invocation the wrapper still runs teardown after a failed workload
+when that invocation requested it. The gap is between invocations: with
+`group` policy, a failure **before the group's last workload** stops the
+matrix before the teardown leg runs:
+
+- `continue_on_error=false` (default): `cpueval` stops at the first failed
+  combination. The failed group's teardown leg never runs, so its DUT stays
+  on the cluster, and later `(model, cores)` groups are not started.
+- `--continue-on-error`: remaining combinations still run, so each group's
+  last workload tears its DUT down. The trade-off: a failure no longer stops
+  the matrix, so check the per-combination exit codes instead of the final
+  exit code.
+
+If a DUT is left behind, remove it by one of:
+
+1. Re-running the teardown command the wrapper printed (every command is
+   echoed with a `+` prefix), for example:
+
+   ```bash
+   llmdbenchmark --spec examples/cpu --workspace <workspace> teardown \
+     -p <namespace> -t standalone --cluster-config <cluster-config.yaml> \
+     -m <model>
+   ```
+
+2. Re-running the matrix with
+   `--extra llmdbenchmark_standup_policy=combination`, which tears down each
+   combination's DUT after its run.
+3. Deleting the standalone deployment and its PVCs directly with
+   `kubectl`/`oc` in the benchmark namespace.
+
 ## Context scaling
 
 Small CPU models reject requests that exceed their context window. The wrapper
@@ -162,7 +201,7 @@ inside it. Controls:
 | --- | --- | --- |
 | `llmdbenchmark_normalize_pvc` | `true` | Normalize the PVC copies. |
 | `llmdbenchmark_kubectl_bin` | `kubectl` | Binary for `cp`/`exec`. |
-| `llmdbenchmark_data_access_pod` | auto-detect | Explicit pod name. |
+| `llmdbenchmark_data_access_pod` | auto-detect | Explicit pod name. Auto-detect prefers the `role=llm-d-benchmark-data-access` label and falls back to a name match; set it explicitly when multiple data-access pods exist in the namespace. |
 
 Disable with `--extra llmdbenchmark_normalize_pvc=false` if Prism is not used.
 
@@ -201,9 +240,12 @@ fraction.
 
 ## Current limitations
 
-- Phase 1 only: the concurrent-load suite and one model/core/workload
-  combination per wrapper invocation. Matrix expansion is implemented; phase
-  2/3 workload variants are rejected.
+- Phase 1 only: the concurrent-load suite. Matrix runs are supported:
+  `cpueval` expands the model/core/workload matrix and invokes the wrapper
+  once per combination, honoring the [standup policy](#standup-policy). Each
+  wrapper subprocess still runs exactly one model/core/workload combination.
+  Phase 2/3 workload variants are rejected; use `--workloads` to select
+  phase 1 workloads.
 - Per-core cpuset/NUMA isolation is not explicit in `llm-d-benchmark`. The
   wrapper enforces **separate nodes** and rejects a shared DUT/harness node.
 - The `llm-d-benchmark` harness image currently ships GuideLLM 0.8.1; this
