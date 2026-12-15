@@ -1,3 +1,6 @@
+# uv lockfile (local dev; repo does not pin CLI deps via uv)
+uv.lock
+
 # Virtual environment
 .venv/
 __pycache__/
