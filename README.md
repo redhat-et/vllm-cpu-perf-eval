@@ -101,10 +101,12 @@ control-machine and DUT setup.
 
 ## Kubernetes and OpenShift
 
-The default workflow uses Ansible and podman over SSH. Native pod-based
-execution on Kubernetes/OpenShift is planned; see the
-[Kubernetes/OpenShift integration plan](docs/design/kubernetes-integration.md)
-for the phased design and current status.
+The default workflow remains Ansible + podman over SSH. The Phase 1
+Kubernetes/OpenShift path wraps [`llm-d-benchmark`](https://github.com/llm-d/llm-d-benchmark)
+and is available on the `migration/llm-d-benchmark-v2` branch. See the
+[Kubernetes benchmarking guide](docs/kubernetes-benchmarking.md) for usage,
+and the [integration design](docs/design/kubernetes-integration.md) for the
+plan and current status.
 
 ## Contributing
 
