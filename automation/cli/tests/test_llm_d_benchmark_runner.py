@@ -139,6 +139,65 @@ def test_build_commands_skips_excluded_workloads():
     assert _option(commands[0], "--workload") == "chat"
 
 
+def test_build_commands_groups_standup_per_model_core():
+    commands = build_commands(
+        _vars(
+            models="tiny",
+            cores="8,16",
+            workloads="chat,reasoning",
+            llmdbenchmark_teardown=True,
+        )
+    )
+
+    assert len(commands) == 4
+
+    # (8, chat): standup, no teardown yet.
+    assert "--reuse-dut" not in commands[0]
+    assert "--teardown" not in commands[0]
+    # (8, reasoning): reuse the DUT, then tear it down.
+    assert "--reuse-dut" in commands[1]
+    assert "--teardown" in commands[1]
+
+    # (16, chat): new standup for the next core count.
+    assert "--reuse-dut" not in commands[2]
+    assert "--teardown" not in commands[2]
+    # (16, reasoning): reuse and tear down.
+    assert "--reuse-dut" in commands[3]
+    assert "--teardown" in commands[3]
+
+
+def test_build_commands_reuse_dut_ignores_teardown():
+    commands = build_commands(
+        _vars(
+            models="tiny",
+            cores="8",
+            workloads="chat,reasoning",
+            llmdbenchmark_reuse_dut=True,
+            llmdbenchmark_teardown=True,
+        )
+    )
+
+    assert len(commands) == 2
+    for command in commands:
+        assert "--reuse-dut" in command
+        assert "--teardown" not in command
+
+
+def test_build_commands_single_workload_teardown():
+    commands = build_commands(
+        _vars(
+            models="tiny",
+            cores="8",
+            workloads="chat",
+            llmdbenchmark_teardown=True,
+        )
+    )
+
+    assert len(commands) == 1
+    assert "--reuse-dut" not in commands[0]
+    assert "--teardown" in commands[0]
+
+
 def test_build_commands_all_preset():
     commands = build_commands(
         _vars(
