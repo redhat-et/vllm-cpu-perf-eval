@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 import pytest
 
 from cpueval.llm_d_benchmark_runner import (
     build_command,
+    build_commands,
+    latest_result_dir,
     run_llm_d_benchmark_suite,
 )
 
@@ -95,6 +100,80 @@ def test_build_command_maps_optional_backend_settings():
     assert _option(command, "--kubeconfig") == "/tmp/kubeconfig"
     assert _option(command, "--concurrency-levels") == "1,2,4"
     assert _option(command, "--max-requests") == "30"
+
+
+def test_build_commands_expands_models_cores_and_workloads():
+    commands = build_commands(
+        _vars(
+            models="tiny",
+            cores="8,16",
+            workloads="chat,reasoning",
+            phase="1",
+        )
+    )
+
+    assert len(commands) == 4
+    assert {_option(command, "--model") for command in commands} == {
+        "TinyLlama/TinyLlama-1.1B-Chat-v1.0"
+    }
+    assert {_option(command, "--cores") for command in commands} == {
+        "8",
+        "16",
+    }
+    assert {_option(command, "--workload") for command in commands} == {
+        "chat",
+        "reasoning",
+    }
+
+
+def test_build_commands_skips_excluded_workloads():
+    commands = build_commands(
+        _vars(
+            models="tiny",
+            cores="8",
+            workloads="chat,batch_generation",
+        )
+    )
+
+    assert len(commands) == 1
+    assert _option(commands[0], "--workload") == "chat"
+
+
+def test_build_commands_all_preset():
+    commands = build_commands(
+        _vars(
+            models="all",
+            cores="16",
+            workloads="chat",
+        )
+    )
+
+    assert len(commands) == 5
+
+
+def test_build_commands_rejects_unmigrated_phase():
+    with pytest.raises(ValueError, match="phase 1 only"):
+        build_commands(_vars(phase="2"))
+
+
+def test_latest_result_dir_ignores_legacy_results(tmp_path):
+    legacy = tmp_path / "legacy" / "32cores"
+    legacy.mkdir(parents=True)
+    (legacy / "test-metadata.json").write_text(
+        json.dumps({"execution_backend": "legacy"})
+    )
+
+    wrapper = tmp_path / "wrapper" / "16cores"
+    wrapper.mkdir(parents=True)
+    (wrapper / "test-metadata.json").write_text(
+        json.dumps({"execution_backend": "llm-d-benchmark"})
+    )
+
+    assert latest_result_dir(tmp_path) == wrapper
+
+
+def test_latest_result_dir_returns_none_without_metadata(tmp_path):
+    assert latest_result_dir(tmp_path) is None
 
 
 def test_unsupported_suite_is_rejected():
