@@ -173,6 +173,8 @@ def _build_command_for(
         ("results_dir", "LLMDBENCHMARK_RESULTS_DIR", "--results-dir"),
         ("kubectl_bin", "LLMDBENCHMARK_KUBECTL_BIN", "--kubectl-bin"),
         ("data_access_pod", "LLMDBENCH_DATA_ACCESS_POD", "--data-access-pod"),
+        ("dut_memory", "LLMDBENCHMARK_DUT_MEMORY", "--dut-memory"),
+        ("vllm_max_num_seqs", "LLMDBENCHMARK_VLLM_MAX_NUM_SEQS", "--vllm-max-num-seqs"),
     )
     for key, env, flag in optional:
         value = _extra(final_vars, key, env)
@@ -196,6 +198,7 @@ def _build_command_for(
         ("max_requests", "--max-requests"),
         ("wait_timeout", "--wait-timeout"),
         ("run_budget", "--run-budget"),
+        ("vllm_gpu_memory_utilization", "--vllm-gpu-memory-utilization"),
     )
     for key, flag in numeric:
         value = _extra(final_vars, key)
