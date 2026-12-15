@@ -108,6 +108,7 @@ nav:
           - Ansible Automation: docs/ansible/test-execution.md
           - Model Pre-download: docs/ansible/model-predownload.md
           - Scale-Out (llm-d): docs/vllm-scaleout.md
+          - Kubernetes (llm-d-benchmark): docs/kubernetes-benchmarking.md
           - Scripts Reference: docs/scripts-reference.md
           - Environment Variables: docs/environment-variables.md
       - Models:

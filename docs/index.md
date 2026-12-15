@@ -40,6 +40,7 @@ Central index for the vLLM CPU Performance Evaluation framework.
 | --- | --- |
 | [ansible/test-execution.md](ansible/test-execution.md) | Ansible playbook automation |
 | [ansible/model-predownload.md](ansible/model-predownload.md) | Model pre-download guide |
+| [kubernetes-benchmarking.md](kubernetes-benchmarking.md) | Kubernetes/OpenShift execution via llm-d-benchmark (Phase 1) |
 | [scripts-reference.md](scripts-reference.md) | Utility scripts |
 | [environment-variables.md](environment-variables.md) | Configuration reference |
 

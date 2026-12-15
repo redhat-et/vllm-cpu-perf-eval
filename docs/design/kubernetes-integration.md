@@ -1,8 +1,10 @@
 # Kubernetes and OpenShift Integration
 
-Status: **Phase 1 in progress** — Kubernetes execution is now a thin wrapper
-around `llm-d-benchmark`, not a custom Job renderer. The first CPU
-concurrent-load slice has run on OpenShift and produced BR0.2 reports.
+Status: **Phase 1 implemented on
+`migration/llm-d-benchmark-v2`** — Kubernetes execution is a thin wrapper
+around `llm-d-benchmark`, not a custom Job renderer. Comprehensive Flightpath
+validation passed for both harnesses, reuse and managed standup. The legacy
+host path remains the default.
 
 ## Summary
 
@@ -110,8 +112,14 @@ Inputs:
 | `service_account` | OpenShift service account for harness/data-access pods |
 | `kubeconfig` | Cluster credentials |
 | `spec` | `llm-d-benchmark` spec; default `examples/cpu` |
-| `reuse_dut` | Skip `standup` and target an existing deployment |
-| `teardown` | Remove the deployment after the run |
+| `standup_policy` | `group` (default), `combination`, or `reuse` DUT lifecycle |
+| `teardown` | Remove each managed DUT after its group/run |
+| `model_context_length` | Scale workload prompts/outputs to the model context |
+| `dut_memory` | DUT memory request/limit (default `32Gi`) |
+| `vllm_gpu_memory_utilization` | vLLM KV-cache fraction (default `0.7`) |
+| `vllm_max_num_seqs` | Optional vLLM concurrency cap |
+| `normalize_pvc` | Normalize the `/requests` copies Prism reads |
+| `reuse_dut` | Legacy alias for `standup_policy=reuse` |
 
 The wrapper writes:
 
@@ -191,14 +199,15 @@ Validated on OpenShift 4.21 (amd64) with vLLM CPU v0.35.0 and
 | RWX CephFS model/workload PVCs | Pass |
 | `anyuid-sa` / `harness.runAsUser: 0` | Pass |
 | Prism Local view | Pass — reports listed |
-| Wrapper `--execution-backend llm-d-benchmark` | Pass — 16-core chat run, ~50s harness |
-| CPU hardware/TPOT normalization | Pass — `Intel(R) Xeon(R) 6767P`, TPOT present |
+| Reuse, inference-perf, `opt-125m` chat/reasoning/summarization | 5/5 each; TPOT 74.6 / 82.3 / 90.1 ms |
+| Reuse, GuideLLM, `opt-125m` chat/reasoning/summarization | 5/5 each; TPOT 182.6 / 151.5 / 174.9 ms |
+| Managed group, TinyLlama, inference-perf chat/reasoning | 5/5 each; one standup + teardown; TPOT 245 / 270 ms |
+| Managed group, TinyLlama, GuideLLM chat | 3/3; one standup + teardown; TPOT 306 ms |
+| Prism parser | `Intel(R) Xeon(R) 6767P`, TPOT present, no warnings |
 
-The first wrapper run wrote:
-
-```text
-results/llm/facebook__opt-125m/chat-llmd-20261214-164418/16cores
-```
+Managed runs used 8 CPU cores, 32 GiB, and the 0.7 vLLM memory fraction.
+The wrapper also passes `-m <model>` to `run`/`teardown`, so managed DUT
+verification does not fall back to the scenario's default model.
 
 Earlier spike findings still apply to `llm-d-benchmark` deployments:
 
@@ -214,8 +223,10 @@ Earlier spike findings still apply to `llm-d-benchmark` deployments:
    `harness.runAsUser: 0`; the default `restricted-v2` path needs writable
    cache/results paths and may need further work.
 6. **The inference-perf v0.7.1 image is amd64-only.** Upstream multi-arch
-   support is in review (`kubernetes-sigs/inference-perf#1202`); use an amd64
-   cluster or a locally built arm64 image until it lands.
+   publishing merged in `kubernetes-sigs/inference-perf#1202`; new builds
+   publish amd64/arm64 manifests. The existing `v0.7.1` tag remains amd64-only,
+   so use an amd64 cluster or a locally built arm64 image until a new tag is
+   published.
 
 ## Migration phases
 
@@ -226,12 +237,15 @@ Earlier spike findings still apply to `llm-d-benchmark` deployments:
 - Decide on BR0.2 + Prism for generic LLM views.
 - Keep MTEB, CVE, and audio custom.
 
-### Phase 1 — Wrapper + first suite (in progress)
+### Phase 1 — Wrapper + first suite (implemented on migration branch)
 
 - Add the `llm-d-benchmark` wrapper and backend selector.
-- Migrate concurrently loaded / core-sweep runs first.
+- Expand the concurrent-load model/core/workload matrix.
+- Support both inference-perf and GuideLLM.
+- Add configurable standup policy, context scaling, DUT memory controls, and
+  PVC normalization for Prism.
 - Keep the legacy backend as the default.
-- Validate on Kubernetes and OpenShift.
+- Validate reuse and managed standup on OpenShift/Flightpath.
 
 ### Phase 2 — Migrate LLM suites
 
@@ -258,18 +272,23 @@ The wrapper is selectable per run:
 ./cpueval run \
   --suite concurrent-load \
   --execution-backend llm-d-benchmark \
-  --model facebook/opt-125m \
-  --workload chat \
-  --cores 16 \
+  --models tiny \
+  --cores 8 \
+  --workloads chat,reasoning \
   --extra llmdbenchmark_dut_node=fp1.example.com \
   --extra llmdbenchmark_harness_node=fp2.example.com \
-  --extra llmdbenchmark_reuse_dut=true \
+  --extra llmdbenchmark_harness=inference-perf \
+  --extra llmdbenchmark_standup_policy=group \
+  --extra llmdbenchmark_teardown=true \
+  --extra llmdbenchmark_repo=/path/to/llm-d-benchmark \
+  --extra llmdbenchmark_kubeconfig=~/.kube/config \
   --extra 'llmdbenchmark_hardware=Intel(R) Xeon(R) 6767P' \
   --extra llmdbenchmark_machine_type=fp1.example.com
 ```
 
-The first slice intentionally runs one model/core/workload per invocation and
-supports inference-perf. GuideLLM harness support and matrix fan-out are next.
+The concurrent-load suite expands model × core × workload. Phase 2/3
+workload variants are rejected until they are migrated. Both inference-perf
+and GuideLLM are wired.
 
 ## Result contract
 
@@ -287,7 +306,7 @@ supports inference-perf. GuideLLM harness support and matrix fan-out are next.
 | --- | --- | --- |
 | CPU hardware metadata in BR0.2 | `llm-d-benchmark` | PR #2320 open; wrapper normalizer bridges it |
 | GuideLLM TPOT fallback | `llm-d-prism` | PR #212 open; wrapper normalizer bridges it |
-| Multi-arch inference-perf image | `kubernetes-sigs/inference-perf` | PR #1202 in review |
+| Multi-arch inference-perf image | `kubernetes-sigs/inference-perf` | PR #1202 merged; new builds publish amd64/arm64; v0.7.1 remains amd64-only |
 | Per-core cpuset/NUMA isolation | `llm-d-benchmark` | Gap; needs upstream design |
 | GuideLLM version alignment | `llm-d-benchmark` harness image | 0.8.1 vs our 0.9.0; needs alignment |
 
