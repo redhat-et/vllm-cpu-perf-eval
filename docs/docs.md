@@ -29,6 +29,7 @@ for the complete file tree and role-based guides.
 | getting-started.md | Complete |
 | test-suites.md | Complete |
 | cpueval-cli.md | Complete |
+| kubernetes-benchmarking.md | Phase 1 |
 | methodology/overview.md | Complete |
 | methodology/metrics.md | Complete |
 | methodology/reporting.md | Complete |
