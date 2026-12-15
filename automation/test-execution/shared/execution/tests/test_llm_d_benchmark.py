@@ -58,10 +58,27 @@ def test_cluster_config_pins_nodes_and_resources(tmp_path):
     )
     assert standalone["resources"]["limits"]["cpu"] == "16"
     assert standalone["resources"]["requests"]["cpu"] == "16"
+    assert standalone["resources"]["limits"]["memory"] == "32Gi"
+    assert config["model"]["gpuMemoryUtilization"] == 0.7
     assert harness["resources"]["cpu"] == "16"
     assert harness["serviceAccount"] == "anyuid-sa"
     assert config["dataAccess"]["serviceAccount"] == "anyuid-sa"
     assert config["vllmCommon"]["cacheMountPath"] == ""
+
+
+def test_cluster_config_overrides_vllm_memory_controls(tmp_path):
+    cfg = _cfg(
+        tmp_path,
+        dut_memory="64Gi",
+        vllm_gpu_memory_utilization=0.6,
+        vllm_max_num_seqs=64,
+    )
+    config = backend.build_cluster_config(cfg)
+
+    assert config["standalone"]["resources"]["limits"]["memory"] == "64Gi"
+    assert config["standalone"]["resources"]["requests"]["memory"] == "64Gi"
+    assert config["model"]["gpuMemoryUtilization"] == 0.6
+    assert config["model"]["maxNumSeq"] == 64
 
 
 def test_profile_uses_llm_d_placeholders_and_concurrency(tmp_path):
@@ -114,6 +131,21 @@ def test_inference_perf_profile_scales_to_small_context(tmp_path):
     assert replay["turns_per_conversation"]["max"] == 1
 
 
+def test_guidellm_profile_includes_max_requests(tmp_path):
+    cfg = _cfg(
+        tmp_path,
+        harness="guidellm",
+        max_requests=5,
+    )
+    profile = yaml.safe_load(backend.build_guidellm_profile(cfg))
+    constraints = profile["spec"]["constraints"]
+
+    assert {
+        "kind": "max_requests",
+        "count": 5,
+    } in constraints
+
+
 def test_guidellm_profile_scales_to_small_context(tmp_path):
     cfg = _cfg(
         tmp_path,
@@ -163,6 +195,8 @@ def test_commands_skip_standup_when_reusing_dut(tmp_path):
     command = commands[0]
     assert "run" in command
     assert "standup" not in command
+    assert "-m" in command
+    assert "facebook/opt-125m" in command
     assert "-l" in command
     assert "inference-perf" in command
     assert "--workload-file-path" in command
@@ -183,7 +217,9 @@ def test_commands_include_standup_and_teardown(tmp_path):
     assert "facebook/opt-125m" in commands[0]
     assert "--no-monitoring" in commands[0]
     assert "run" in commands[1]
+    assert "facebook/opt-125m" in commands[1]
     assert "teardown" in commands[2]
+    assert "facebook/opt-125m" in commands[2]
 
 
 def test_validate_rejects_same_nodes(tmp_path):

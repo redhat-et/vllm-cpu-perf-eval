@@ -91,6 +91,9 @@ class LlmDBenchmarkConfig:
     workload: str = DEFAULT_WORKLOAD
     cores: int = DEFAULT_CORES
     model_context_length: Optional[int] = None
+    dut_memory: str = "32Gi"
+    vllm_gpu_memory_utilization: float = 0.7
+    vllm_max_num_seqs: Optional[int] = None
     harness: str = DEFAULT_HARNESS
     namespace: str = DEFAULT_NAMESPACE
     storage_class: str = DEFAULT_STORAGE_CLASS
@@ -134,6 +137,12 @@ class LlmDBenchmarkConfig:
             )
         if self.cores <= 0:
             raise ValueError("cores must be a positive integer")
+        if not 0 < self.vllm_gpu_memory_utilization <= 1:
+            raise ValueError(
+                "vllm_gpu_memory_utilization must be > 0 and <= 1"
+            )
+        if self.vllm_max_num_seqs is not None and self.vllm_max_num_seqs <= 0:
+            raise ValueError("vllm_max_num_seqs must be positive")
         if self.harness not in SUPPORTED_HARNESSES:
             supported = ", ".join(sorted(SUPPORTED_HARNESSES))
             raise ValueError(
@@ -191,6 +200,14 @@ def build_cluster_config(cfg: LlmDBenchmarkConfig) -> dict[str, Any]:
         "vllmCommon": {
             "cacheMountPath": "",
         },
+        "model": {
+            "gpuMemoryUtilization": cfg.vllm_gpu_memory_utilization,
+            **(
+                {"maxNumSeq": cfg.vllm_max_num_seqs}
+                if cfg.vllm_max_num_seqs is not None
+                else {}
+            ),
+        },
         "standalone": {
             "nodeSelector": {
                 "kubernetes.io/hostname": cfg.dut_node,
@@ -198,11 +215,11 @@ def build_cluster_config(cfg: LlmDBenchmarkConfig) -> dict[str, Any]:
             "resources": {
                 "limits": {
                     "cpu": str(cfg.cores),
-                    "memory": "32Gi",
+                    "memory": cfg.dut_memory,
                 },
                 "requests": {
                     "cpu": str(cfg.cores),
-                    "memory": "32Gi",
+                    "memory": cfg.dut_memory,
                 },
             },
         },
@@ -359,7 +376,11 @@ def build_guidellm_profile(cfg: LlmDBenchmarkConfig) -> str:
                 {
                     "kind": "max_duration",
                     "seconds": cfg.max_seconds,
-                }
+                },
+                {
+                    "kind": "max_requests",
+                    "count": cfg.max_requests,
+                },
             ],
             "data": [
                 {
@@ -454,6 +475,8 @@ def build_commands(
         + ["run"]
         + common
         + [
+            "-m",
+            cfg.model,
             "-l",
             cfg.harness,
             "--workload-file-path",
@@ -467,7 +490,9 @@ def build_commands(
     commands.append(run_cmd)
 
     if cfg.teardown:
-        commands.append(base + ["teardown"] + common)
+        commands.append(
+            base + ["teardown"] + common + ["-m", cfg.model]
+        )
     return commands
 
 
@@ -800,6 +825,24 @@ def _parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--dut-memory",
+        default="32Gi",
+        help="Memory limit/request for the DUT (default: 32Gi)",
+    )
+    parser.add_argument(
+        "--vllm-gpu-memory-utilization",
+        type=float,
+        default=0.7,
+        help=(
+            "vLLM KV-cache memory fraction for CPU (default: 0.7)"
+        ),
+    )
+    parser.add_argument(
+        "--vllm-max-num-seqs",
+        type=int,
+        help="Optional vLLM max concurrent sequences",
+    )
+    parser.add_argument(
         "--harness",
         default=DEFAULT_HARNESS,
         choices=sorted(SUPPORTED_HARNESSES),
@@ -909,6 +952,9 @@ def main(argv: Optional[list[str]] = None) -> int:
         workload=args.workload,
         cores=args.cores,
         model_context_length=args.model_context_length,
+        dut_memory=args.dut_memory,
+        vllm_gpu_memory_utilization=args.vllm_gpu_memory_utilization,
+        vllm_max_num_seqs=args.vllm_max_num_seqs,
         harness=args.harness,
         namespace=args.namespace,
         storage_class=args.storage_class,

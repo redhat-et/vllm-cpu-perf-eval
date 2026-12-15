@@ -87,6 +87,9 @@ def test_build_command_maps_optional_backend_settings():
             llmdbenchmark_normalize_pvc=False,
             llmdbenchmark_kubectl_bin="oc",
             llmdbenchmark_data_access_pod="data-pod",
+            llmdbenchmark_dut_memory="64Gi",
+            llmdbenchmark_vllm_gpu_memory_utilization=0.6,
+            llmdbenchmark_vllm_max_num_seqs=64,
         ),
         dry_run=True,
     )
@@ -104,6 +107,9 @@ def test_build_command_maps_optional_backend_settings():
     assert "--no-normalize-pvc" in command
     assert _option(command, "--kubectl-bin") == "oc"
     assert _option(command, "--data-access-pod") == "data-pod"
+    assert _option(command, "--dut-memory") == "64Gi"
+    assert _option(command, "--vllm-gpu-memory-utilization") == "0.6"
+    assert _option(command, "--vllm-max-num-seqs") == "64"
 
 
 def test_build_command_maps_teardown_without_reuse():
