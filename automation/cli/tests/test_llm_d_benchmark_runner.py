@@ -76,7 +76,6 @@ def test_build_command_maps_optional_backend_settings():
     command = build_command(
         _vars(
             llmdbenchmark_reuse_dut=True,
-            llmdbenchmark_teardown=True,
             llmdbenchmark_harness="guidellm",
             llmdbenchmark_namespace="bench",
             llmdbenchmark_hardware="Intel Xeon",
@@ -85,12 +84,14 @@ def test_build_command_maps_optional_backend_settings():
             llmdbenchmark_kubeconfig="/tmp/kubeconfig",
             llmdbenchmark_concurrency_levels="1,2,4",
             llmdbenchmark_max_requests="30",
+            llmdbenchmark_normalize_pvc=False,
+            llmdbenchmark_kubectl_bin="oc",
+            llmdbenchmark_data_access_pod="data-pod",
         ),
         dry_run=True,
     )
 
     assert "--reuse-dut" in command
-    assert "--teardown" in command
     assert "--dry-run" in command
     assert _option(command, "--harness") == "guidellm"
     assert _option(command, "--namespace") == "bench"
@@ -100,6 +101,21 @@ def test_build_command_maps_optional_backend_settings():
     assert _option(command, "--kubeconfig") == "/tmp/kubeconfig"
     assert _option(command, "--concurrency-levels") == "1,2,4"
     assert _option(command, "--max-requests") == "30"
+    assert "--no-normalize-pvc" in command
+    assert _option(command, "--kubectl-bin") == "oc"
+    assert _option(command, "--data-access-pod") == "data-pod"
+
+
+def test_build_command_maps_teardown_without_reuse():
+    command = build_command(
+        _vars(
+            llmdbenchmark_standup_policy="combination",
+            llmdbenchmark_teardown=True,
+        )
+    )
+
+    assert "--reuse-dut" not in command
+    assert "--teardown" in command
 
 
 def test_build_commands_expands_models_cores_and_workloads():
@@ -164,6 +180,108 @@ def test_build_commands_groups_standup_per_model_core():
     # (16, reasoning): reuse and tear down.
     assert "--reuse-dut" in commands[3]
     assert "--teardown" in commands[3]
+
+
+def test_build_commands_uses_matrix_context_length():
+    commands = build_commands(
+        _vars(models="tiny", cores="8", workloads="chat")
+    )
+
+    assert _option(commands[0], "--model-context-length") == "2048"
+
+
+def test_build_commands_uses_context_override_for_custom_model():
+    commands = build_commands(
+        _vars(
+            models="facebook/opt-125m",
+            cores="8",
+            workloads="chat",
+            llmdbenchmark_model_context_length=1024,
+        )
+    )
+
+    assert _option(commands[0], "--model-context-length") == "1024"
+
+
+def test_build_command_uses_context_override():
+    command = build_command(
+        _vars(llmdbenchmark_model_context_length=1024)
+    )
+
+    assert _option(command, "--model-context-length") == "1024"
+
+
+def test_build_commands_rejects_invalid_context():
+    with pytest.raises(ValueError, match="must be an integer"):
+        build_commands(
+            _vars(
+                models="tiny",
+                cores="8",
+                workloads="chat",
+                llmdbenchmark_model_context_length="large",
+            )
+        )
+
+
+def test_build_commands_standup_policy_combination():
+    commands = build_commands(
+        _vars(
+            models="tiny",
+            cores="8",
+            workloads="chat,reasoning",
+            llmdbenchmark_standup_policy="combination",
+            llmdbenchmark_teardown=True,
+        )
+    )
+
+    assert len(commands) == 2
+    for command in commands:
+        assert "--reuse-dut" not in command
+        assert "--teardown" in command
+
+
+def test_build_commands_standup_policy_reuse():
+    commands = build_commands(
+        _vars(
+            models="tiny",
+            cores="8",
+            workloads="chat,reasoning",
+            llmdbenchmark_standup_policy="reuse",
+            llmdbenchmark_teardown=True,
+        )
+    )
+
+    assert len(commands) == 2
+    for command in commands:
+        assert "--reuse-dut" in command
+        assert "--teardown" not in command
+
+
+def test_build_commands_policy_overrides_reuse_dut_alias():
+    commands = build_commands(
+        _vars(
+            models="tiny",
+            cores="8",
+            workloads="chat",
+            llmdbenchmark_reuse_dut=True,
+            llmdbenchmark_standup_policy="combination",
+        )
+    )
+
+    assert len(commands) == 1
+    assert "--reuse-dut" not in commands[0]
+
+
+def test_build_commands_rejects_invalid_standup_policy():
+    with pytest.raises(ValueError, match="invalid llmdbenchmark_standup_policy"):
+        build_commands(
+            _vars(
+                models="tiny",
+                cores="8",
+                workloads="chat",
+                llmdbenchmark_standup_policy="sometimes",
+            )
+        )
 
 
 def test_build_commands_reuse_dut_ignores_teardown():

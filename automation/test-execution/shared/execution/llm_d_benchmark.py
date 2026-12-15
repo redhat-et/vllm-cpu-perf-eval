@@ -90,6 +90,7 @@ class LlmDBenchmarkConfig:
     harness_node: str
     workload: str = DEFAULT_WORKLOAD
     cores: int = DEFAULT_CORES
+    model_context_length: Optional[int] = None
     harness: str = DEFAULT_HARNESS
     namespace: str = DEFAULT_NAMESPACE
     storage_class: str = DEFAULT_STORAGE_CLASS
@@ -110,6 +111,9 @@ class LlmDBenchmarkConfig:
     kubeconfig: Optional[Path] = None
     workspace: Optional[Path] = None
     results_dir: Optional[Path] = None
+    normalize_pvc: bool = True
+    kubectl_bin: str = "kubectl"
+    data_access_pod: Optional[str] = None
     reuse_dut: bool = False
     teardown: bool = False
     dry_run: bool = False
@@ -205,6 +209,87 @@ def build_cluster_config(cfg: LlmDBenchmarkConfig) -> dict[str, Any]:
     }
 
 
+def _context_fractions(workload: str) -> tuple[float, float, float]:
+    """Return (input, output, shared/dynamic) fractions of the context."""
+    decode_heavy = workload in {
+        "reasoning",
+        "batch_generation",
+        "batch-synthetic-data-generation",
+    }
+    if decode_heavy:
+        return 0.25, 0.5, 0.125
+    return 0.25, 0.25, 0.125
+
+
+def _scale_stat_block(
+    block: Any,
+    max_value: int,
+    min_value: int,
+) -> None:
+    if not isinstance(block, dict):
+        return
+    cap = max(min_value, max_value)
+    current_max = int(block.get("max", cap) or cap)
+    block["max"] = min(current_max, cap)
+    current_mean = int(block.get("mean", block["max"]) or block["max"])
+    block["mean"] = min(
+        current_mean,
+        max(min_value, block["max"] // 2),
+    )
+    current_min = int(block.get("min", min_value) or min_value)
+    block["min"] = min(current_min, block["mean"])
+
+
+def _scale_profile_to_context(
+    profile: dict[str, Any],
+    context_length: int,
+    workload: str,
+) -> None:
+    """Scale conversation-replay prompts so they fit a small model context."""
+    if context_length <= 0:
+        return
+
+    input_fraction, output_fraction, shared_fraction = (
+        _context_fractions(workload)
+    )
+    shared_cap = max(1, int(context_length * shared_fraction))
+    dynamic_cap = max(1, int(context_length * shared_fraction))
+    input_cap = max(1, int(context_length * input_fraction))
+    output_cap = max(1, int(context_length * output_fraction))
+
+    profile["shared_system_prompt_len"] = min(
+        int(profile.get("shared_system_prompt_len", 0) or 0),
+        shared_cap,
+    )
+    profile["max_model_len"] = min(
+        int(profile.get("max_model_len", context_length) or context_length),
+        context_length,
+    )
+    _scale_stat_block(
+        profile.get("dynamic_system_prompt_len"),
+        dynamic_cap,
+        1,
+    )
+    _scale_stat_block(profile.get("input_tokens_per_turn"), input_cap, 10)
+    _scale_stat_block(profile.get("output_tokens_per_turn"), output_cap, 10)
+
+    turns = profile.get("turns_per_conversation")
+    if isinstance(turns, dict):
+        max_turns = max(1, context_length // 2048)
+        turns["max"] = min(
+            int(turns.get("max", max_turns) or max_turns),
+            max_turns,
+        )
+        turns["mean"] = min(
+            int(turns.get("mean", turns["max"]) or turns["max"]),
+            turns["max"],
+        )
+        turns["min"] = min(
+            int(turns.get("min", 1) or 1),
+            turns["mean"],
+        )
+
+
 def build_inference_perf_profile(cfg: LlmDBenchmarkConfig) -> str:
     """Build an inference-perf profile with llm-d render placeholders.
 
@@ -224,7 +309,22 @@ def build_inference_perf_profile(cfg: LlmDBenchmarkConfig) -> str:
         },
     )
     files = loadgen.get_config_files(loadgen_config)
-    return files[loadgen.CONFIG_FILENAME]
+    profile_text = files[loadgen.CONFIG_FILENAME]
+    if cfg.model_context_length:
+        profile = yaml.safe_load(profile_text)
+        replay = (
+            profile.get("data", {}).get("conversation_replay")
+            if isinstance(profile, dict)
+            else None
+        )
+        if isinstance(replay, dict):
+            _scale_profile_to_context(
+                replay,
+                cfg.model_context_length,
+                cfg.workload,
+            )
+            profile_text = yaml.safe_dump(profile, sort_keys=False)
+    return profile_text
 
 
 def build_guidellm_profile(cfg: LlmDBenchmarkConfig) -> str:
@@ -276,6 +376,31 @@ def build_guidellm_profile(cfg: LlmDBenchmarkConfig) -> str:
             ],
         }
     }
+    if cfg.model_context_length:
+        input_fraction, output_fraction, _ = _context_fractions(
+            cfg.workload
+        )
+        prompt_cap = max(
+            1, int(cfg.model_context_length * input_fraction)
+        )
+        output_cap = max(
+            1, int(cfg.model_context_length * output_fraction)
+        )
+        data = profile["spec"]["data"][0]
+        data["prompt_tokens"] = min(data["prompt_tokens"], prompt_cap)
+        data["prompt_tokens_max"] = min(
+            data["prompt_tokens_max"], prompt_cap
+        )
+        data["prompt_tokens_min"] = min(
+            data["prompt_tokens_min"], data["prompt_tokens"]
+        )
+        data["output_tokens"] = min(data["output_tokens"], output_cap)
+        data["output_tokens_max"] = min(
+            data["output_tokens_max"], output_cap
+        )
+        data["output_tokens_min"] = min(
+            data["output_tokens_min"], data["output_tokens"]
+        )
     return yaml.safe_dump(profile, sort_keys=False)
 
 
@@ -406,6 +531,146 @@ def _normalize_results(cfg: LlmDBenchmarkConfig, destination: Path) -> None:
     subprocess.run(command, check=True)
 
 
+def _kubectl_env(cfg: LlmDBenchmarkConfig) -> dict[str, str]:
+    env = os.environ.copy()
+    if cfg.kubeconfig is not None:
+        env["KUBECONFIG"] = str(cfg.kubeconfig)
+    return env
+
+
+def _kubectl_capture(
+    cfg: LlmDBenchmarkConfig,
+    *args: str,
+) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [cfg.kubectl_bin, *args],
+        env=_kubectl_env(cfg),
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+
+
+def _kubectl_run(cfg: LlmDBenchmarkConfig, *args: str) -> int:
+    command = [cfg.kubectl_bin, *args]
+    print("+ " + shlex.join(command), flush=True)
+    return subprocess.run(
+        command,
+        env=_kubectl_env(cfg),
+        check=False,
+    ).returncode
+
+
+def _find_data_access_pod(cfg: LlmDBenchmarkConfig) -> Optional[str]:
+    """Find the pod that serves the workload PVC at /requests."""
+    if cfg.data_access_pod:
+        return cfg.data_access_pod
+
+    result = _kubectl_capture(
+        cfg,
+        "-n",
+        cfg.namespace,
+        "get",
+        "pods",
+        "-l",
+        "role=llm-d-benchmark-data-access",
+        "-o",
+        "name",
+    )
+    if result.returncode == 0:
+        for line in result.stdout.splitlines():
+            name = line.removeprefix("pod/").strip()
+            if name:
+                return name
+
+    result = _kubectl_capture(
+        cfg,
+        "-n",
+        cfg.namespace,
+        "get",
+        "pods",
+        "-o",
+        "name",
+    )
+    if result.returncode == 0:
+        for line in result.stdout.splitlines():
+            name = line.removeprefix("pod/").strip()
+            if "access-to-harness-data" in name:
+                return name
+    return None
+
+
+def _normalize_pvc(
+    cfg: LlmDBenchmarkConfig,
+    run_dirs: list[Path],
+) -> None:
+    """Normalize the /requests copies that Prism reads."""
+    if not cfg.normalize_pvc:
+        return
+    pod = _find_data_access_pod(cfg)
+    if pod is None:
+        print(
+            "warning: no llm-d-benchmark data-access pod found; skipping "
+            "PVC normalization (Prism may show unknown hardware/TPOT)",
+            file=sys.stderr,
+        )
+        return
+
+    script = normalizer_path()
+    if not script.exists():
+        print(
+            f"warning: BR0.2 normalizer not found: {script}; skipping PVC "
+            "normalization",
+            file=sys.stderr,
+        )
+        return
+
+    copy_rc = _kubectl_run(
+        cfg,
+        "cp",
+        str(script),
+        f"{cfg.namespace}/{pod}:/tmp/normalize_br_v0_2.py",
+    )
+    if copy_rc != 0:
+        print(
+            "warning: could not copy the normalizer into the data-access "
+            "pod; skipping PVC normalization",
+            file=sys.stderr,
+        )
+        return
+
+    for run_dir in run_dirs:
+        command = [
+            "python3",
+            "/tmp/normalize_br_v0_2.py",
+            "--input",
+            f"/requests/{run_dir.name}",
+            "--in-place",
+            "--accelerator-count",
+            str(cfg.accelerator_count),
+            "--replicas",
+            str(cfg.replicas),
+        ]
+        if cfg.hardware:
+            command.extend(["--hardware", cfg.hardware])
+        if cfg.machine_type:
+            command.extend(["--machine-type", cfg.machine_type])
+        rc = _kubectl_run(
+            cfg,
+            "-n",
+            cfg.namespace,
+            "exec",
+            pod,
+            "--",
+            *command,
+        )
+        if rc != 0:
+            print(
+                f"warning: PVC normalization failed for {run_dir.name}",
+                file=sys.stderr,
+            )
+
+
 def _copy_results(cfg: LlmDBenchmarkConfig, run_dirs: list[Path]) -> Path:
     """Copy harness results into the existing results/llm layout."""
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
@@ -500,6 +765,7 @@ def run(cfg: LlmDBenchmarkConfig) -> Path:
 
     destination = _copy_results(cfg, run_dirs)
     _normalize_results(cfg, destination)
+    _normalize_pvc(cfg, run_dirs)
     return destination
 
 
@@ -524,6 +790,14 @@ def _parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
         type=int,
         default=DEFAULT_CORES,
         help=f"CPU cores for the DUT and harness (default: {DEFAULT_CORES})",
+    )
+    parser.add_argument(
+        "--model-context-length",
+        type=int,
+        help=(
+            "Model context length; scales workload prompts/outputs to fit "
+            "small CPU models"
+        ),
     )
     parser.add_argument(
         "--harness",
@@ -590,6 +864,25 @@ def _parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
     parser.add_argument("--workspace", type=Path)
     parser.add_argument("--results-dir", type=Path)
     parser.add_argument(
+        "--normalize-pvc",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help=(
+            "Normalize the /requests copies that Prism reads "
+            "(default: true)"
+        ),
+    )
+    parser.add_argument(
+        "--kubectl-bin",
+        default=os.getenv("LLMDBENCHMARK_KUBECTL_BIN", "kubectl"),
+        help="kubectl/oc binary used for PVC normalization",
+    )
+    parser.add_argument(
+        "--data-access-pod",
+        default=os.getenv("LLMDBENCH_DATA_ACCESS_POD"),
+        help="Explicit data-access pod name for PVC normalization",
+    )
+    parser.add_argument(
         "--reuse-dut",
         action="store_true",
         help="Skip standup and run against an existing deployment",
@@ -615,6 +908,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         harness_node=args.harness_node,
         workload=args.workload,
         cores=args.cores,
+        model_context_length=args.model_context_length,
         harness=args.harness,
         namespace=args.namespace,
         storage_class=args.storage_class,
@@ -635,6 +929,9 @@ def main(argv: Optional[list[str]] = None) -> int:
         kubeconfig=args.kubeconfig,
         workspace=args.workspace,
         results_dir=args.results_dir,
+        normalize_pvc=args.normalize_pvc,
+        kubectl_bin=args.kubectl_bin,
+        data_access_pod=args.data_access_pod,
         reuse_dut=args.reuse_dut,
         teardown=args.teardown,
         dry_run=args.dry_run,

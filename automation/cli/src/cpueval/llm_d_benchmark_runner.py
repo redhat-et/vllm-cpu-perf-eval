@@ -24,6 +24,8 @@ from cpueval.paths import get_repo_root
 
 _FIRST_SLICE_SUITES = {"concurrent-load"}
 
+_STANDUP_POLICIES = {"group", "combination", "reuse"}
+
 
 def _single_value(value: Any, name: str) -> str:
     """Require one value for the single-combination compatibility helper."""
@@ -61,6 +63,42 @@ def _extra(
     return default
 
 
+def _standup_policy(final_vars: dict[str, Any]) -> str:
+    """Resolve when standup runs for a matrix.
+
+    ``group`` (default) stands up once per model/core and reuses the DUT for
+    each workload. ``combination`` stands up for every model/core/workload.
+    ``reuse`` never stands up and targets an existing DUT. The legacy
+    ``llmdbenchmark_reuse_dut`` alias maps to ``reuse`` when no policy is set.
+    """
+    raw = _extra(
+        final_vars,
+        "standup_policy",
+        "LLMDBENCHMARK_STANDUP_POLICY",
+    )
+    if raw is None or str(raw).strip() == "":
+        if _as_bool(_extra(final_vars, "reuse_dut", default=False)):
+            return "reuse"
+        return "group"
+    policy = str(raw).strip().lower()
+    if policy not in _STANDUP_POLICIES:
+        allowed = ", ".join(sorted(_STANDUP_POLICIES))
+        raise ValueError(
+            f"invalid llmdbenchmark_standup_policy '{raw}'; "
+            f"expected one of: {allowed}"
+        )
+    return policy
+
+
+def _optional_int(value: Any, name: str) -> Optional[int]:
+    if value is None or str(value).strip() == "":
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{name} must be an integer, got {value!r}") from exc
+
+
 def _nodes(final_vars: dict[str, Any]) -> tuple[str, str]:
     dut_node = _extra(final_vars, "dut_node", "LLMDBENCH_DUT_NODE")
     harness_node = _extra(
@@ -88,6 +126,7 @@ def _build_command_for(
     *,
     reuse_dut: bool,
     teardown: bool,
+    model_context_length: Optional[int] = None,
 ) -> list[str]:
     """Build one wrapper command for a resolved model/workload/core."""
     dut_node, harness_node = _nodes(final_vars)
@@ -113,6 +152,10 @@ def _build_command_for(
         "--harness-node",
         harness_node,
     ]
+    if model_context_length is not None:
+        command.extend(
+            ["--model-context-length", str(model_context_length)]
+        )
 
     optional = (
         ("harness", "LLMDBENCHMARK_HARNESS", "--harness"),
@@ -128,11 +171,22 @@ def _build_command_for(
         ("kubeconfig", "KUBECONFIG", "--kubeconfig"),
         ("workspace", "LLMDBENCHMARK_WORKSPACE", "--workspace"),
         ("results_dir", "LLMDBENCHMARK_RESULTS_DIR", "--results-dir"),
+        ("kubectl_bin", "LLMDBENCHMARK_KUBECTL_BIN", "--kubectl-bin"),
+        ("data_access_pod", "LLMDBENCH_DATA_ACCESS_POD", "--data-access-pod"),
     )
     for key, env, flag in optional:
         value = _extra(final_vars, key, env)
         if value is not None and value != "":
             command.extend([flag, str(value)])
+
+    normalize_pvc = _extra(
+        final_vars,
+        "normalize_pvc",
+        "LLMDBENCHMARK_NORMALIZE_PVC",
+        default=True,
+    )
+    if not _as_bool(normalize_pvc):
+        command.append("--no-normalize-pvc")
 
     numeric = (
         ("run_as_user", "--run-as-user"),
@@ -191,17 +245,27 @@ def build_command(
         "workload",
     )
     cores = _single_value(final_vars.get("cores"), "cores")
+    policy = _standup_policy(final_vars)
+    reuse_dut = policy == "reuse"
+    teardown = (
+        _as_bool(_extra(final_vars, "teardown", default=False))
+        and not reuse_dut
+    )
     return _build_command_for(
         model,
         workload,
         cores,
         final_vars,
         dry_run,
-        reuse_dut=_as_bool(
-            _extra(final_vars, "reuse_dut", default=False)
-        ),
-        teardown=_as_bool(
-            _extra(final_vars, "teardown", default=False)
+        reuse_dut=reuse_dut,
+        teardown=teardown,
+        model_context_length=_optional_int(
+            _extra(
+                final_vars,
+                "model_context_length",
+                "LLMDBENCH_MODEL_CONTEXT_LENGTH",
+            ),
+            "llmdbenchmark_model_context_length",
         ),
     )
 
@@ -228,8 +292,18 @@ def build_commands(
         final_vars.get("workloads") or final_vars.get("workload")
     )
     combinations = expand_combinations(models, cores, workloads)
-    reuse_dut = _as_bool(_extra(final_vars, "reuse_dut", default=False))
-    teardown = _as_bool(_extra(final_vars, "teardown", default=False))
+    policy = _standup_policy(final_vars)
+    teardown_requested = _as_bool(
+        _extra(final_vars, "teardown", default=False)
+    )
+    fallback_context = _optional_int(
+        _extra(
+            final_vars,
+            "model_context_length",
+            "LLMDBENCH_MODEL_CONTEXT_LENGTH",
+        ),
+        "llmdbenchmark_model_context_length",
+    )
 
     groups = [
         list(group)
@@ -242,6 +316,19 @@ def build_commands(
     commands: list[list[str]] = []
     for group in groups:
         for index, (model, core, workload) in enumerate(group):
+            if policy == "combination":
+                reuse_dut = False
+                teardown = teardown_requested
+            elif policy == "reuse":
+                reuse_dut = True
+                teardown = False
+            else:  # group
+                # The first workload performs standup; the rest reuse it.
+                # Teardown runs only at the end of the group.
+                reuse_dut = index > 0
+                teardown = (
+                    teardown_requested and index == len(group) - 1
+                )
             commands.append(
                 _build_command_for(
                     model.full_name,
@@ -249,14 +336,10 @@ def build_commands(
                     str(core),
                     final_vars,
                     dry_run,
-                    # The first workload in a managed group performs standup;
-                    # the rest reuse that DUT. Teardown runs only at the end
-                    # of the group, and never when reusing an external DUT.
-                    reuse_dut=reuse_dut or index > 0,
-                    teardown=(
-                        teardown
-                        and not reuse_dut
-                        and index == len(group) - 1
+                    reuse_dut=reuse_dut,
+                    teardown=teardown,
+                    model_context_length=(
+                        model.context_length or fallback_context
                     ),
                 )
             )
@@ -278,12 +361,18 @@ def run_llm_d_benchmark_suite(
 
     commands = build_commands(final_vars, dry_run=dry_run)
     print(f"llm-d-benchmark backend: {len(commands)} combination(s)")
-    reuse_dut = _as_bool(_extra(final_vars, "reuse_dut", default=False))
+    policy = _standup_policy(final_vars)
     teardown = _as_bool(_extra(final_vars, "teardown", default=False))
-    if not reuse_dut:
+    if policy == "group":
         print(
             "standup runs once per model/core group; set "
             "llmdbenchmark_teardown=true to remove each DUT after its group",
+            file=sys.stderr,
+        )
+    elif policy == "combination":
+        print(
+            "standup runs for every combination; set "
+            "llmdbenchmark_teardown=true to remove each DUT after its run",
             file=sys.stderr,
         )
     elif teardown:
