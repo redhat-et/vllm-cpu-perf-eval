@@ -234,6 +234,27 @@ def latest_result_dir(results_root: Path) -> Optional[Path]:
     return max(candidates, key=lambda path: path.stat().st_mtime)
 
 
+def result_model(result_dir: Optional[Path]) -> Optional[str]:
+    """Return the model recorded in a result directory's metadata.
+
+    Matrix runs expand presets (``--models tiny``) into concrete model IDs,
+    so the newest result's ``test-metadata.json`` is the source of truth for
+    what actually ran.
+    """
+    if result_dir is None:
+        return None
+    metadata_path = result_dir / "test-metadata.json"
+    try:
+        metadata = json.loads(metadata_path.read_text())
+    except (OSError, json.JSONDecodeError):
+        return None
+    for key in ("model", "test_model"):
+        value = metadata.get(key)
+        if value:
+            return str(value)
+    return None
+
+
 def build_command(
     final_vars: dict[str, Any],
     dry_run: bool = False,

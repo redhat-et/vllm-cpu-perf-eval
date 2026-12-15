@@ -11,6 +11,7 @@ from cpueval.llm_d_benchmark_runner import (
     build_command,
     build_commands,
     latest_result_dir,
+    result_model,
     run_llm_d_benchmark_suite,
 )
 
@@ -357,6 +358,63 @@ def test_latest_result_dir_ignores_legacy_results(tmp_path):
 
 def test_latest_result_dir_returns_none_without_metadata(tmp_path):
     assert latest_result_dir(tmp_path) is None
+
+
+def _write_metadata(root: Path, metadata: dict) -> Path:
+    result_dir = root / "wrapper" / "16cores"
+    result_dir.mkdir(parents=True, exist_ok=True)
+    (result_dir / "test-metadata.json").write_text(json.dumps(metadata))
+    return result_dir
+
+
+def test_result_model_reads_model_from_metadata(tmp_path):
+    result_dir = _write_metadata(
+        tmp_path,
+        {
+            "execution_backend": "llm-d-benchmark",
+            "model": "TinyLlama/TinyLlama-1.1B-Chat-v1.0",
+        },
+    )
+
+    assert result_model(result_dir) == "TinyLlama/TinyLlama-1.1B-Chat-v1.0"
+
+
+def test_result_model_falls_back_to_test_model(tmp_path):
+    result_dir = _write_metadata(tmp_path, {"test_model": "facebook/opt-125m"})
+
+    assert result_model(result_dir) == "facebook/opt-125m"
+
+
+def test_result_model_prefers_model_over_test_model(tmp_path):
+    result_dir = _write_metadata(
+        tmp_path,
+        {"model": "model-a", "test_model": "model-b"},
+    )
+
+    assert result_model(result_dir) == "model-a"
+
+
+def test_result_model_returns_none_without_metadata(tmp_path):
+    empty = tmp_path / "empty"
+    empty.mkdir()
+
+    assert result_model(empty) is None
+
+
+def test_result_model_tolerates_missing_dir(tmp_path):
+    assert result_model(tmp_path / "missing") is None
+
+
+def test_result_model_tolerates_invalid_json(tmp_path):
+    broken = tmp_path / "broken"
+    broken.mkdir()
+    (broken / "test-metadata.json").write_text("{not json")
+
+    assert result_model(broken) is None
+
+
+def test_result_model_returns_none_for_none_dir():
+    assert result_model(None) is None
 
 
 def test_unsupported_suite_is_rejected():

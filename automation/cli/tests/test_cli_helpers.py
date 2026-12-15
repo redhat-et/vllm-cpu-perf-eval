@@ -1,5 +1,6 @@
 """Unit tests for cpueval CLI helper functions."""
 
+import json
 import os
 
 import pathlib
@@ -14,6 +15,7 @@ from cpueval.cli import (
     _complete_models,
     _complete_profile,
     _complete_suite,
+    _llm_d_benchmark_model_hint,
     _result_model_hint,
     _uninstall_completion,
 )
@@ -224,6 +226,84 @@ def test_result_model_hint_prefers_explicit_model():
             "RedHatAI/model-a", "tiny", {}
         ) == "RedHatAI/model-a"
     )
+
+
+# ---------------------------------------------------------------------------
+# _llm_d_benchmark_model_hint — last-run model hint for wrapper matrix runs
+# ---------------------------------------------------------------------------
+
+def _wrapper_result_dir(tmp_path, metadata: dict) -> pathlib.Path:
+    result_dir = tmp_path / "wrapper" / "16cores"
+    result_dir.mkdir(parents=True, exist_ok=True)
+    (result_dir / "test-metadata.json").write_text(json.dumps(metadata))
+    return result_dir
+
+
+def test_llm_d_benchmark_hint_prefers_explicit_model(tmp_path):
+    """--model keeps single-model invocations unchanged."""
+    result_dir = _wrapper_result_dir(
+        tmp_path, {"model": "TinyLlama/TinyLlama-1.1B-Chat-v1.0"}
+    )
+
+    assert (
+        _llm_d_benchmark_model_hint(
+            "facebook/opt-125m", None, {}, result_dir
+        ) == "facebook/opt-125m"
+    )
+
+
+def test_llm_d_benchmark_hint_reads_result_metadata(tmp_path):
+    """Matrix runs record the expanded model in the newest metadata."""
+    result_dir = _wrapper_result_dir(
+        tmp_path, {"model": "TinyLlama/TinyLlama-1.1B-Chat-v1.0"}
+    )
+
+    assert (
+        _llm_d_benchmark_model_hint(None, "tiny", {}, result_dir)
+        == "TinyLlama/TinyLlama-1.1B-Chat-v1.0"
+    )
+
+
+def test_llm_d_benchmark_hint_reads_test_model_field(tmp_path):
+    """test_model is honored when model is absent."""
+    result_dir = _wrapper_result_dir(tmp_path, {"test_model": "meta/model-b"})
+
+    assert _llm_d_benchmark_model_hint(None, None, {}, result_dir) == (
+        "meta/model-b"
+    )
+
+
+def test_llm_d_benchmark_hint_falls_back_to_models_preset(tmp_path):
+    """Without metadata, the raw preset string is saved as the hint."""
+    assert _llm_d_benchmark_model_hint(None, "tiny", {}, None) == "tiny"
+
+
+def test_llm_d_benchmark_hint_falls_back_to_final_vars(tmp_path):
+    """final_vars.models is used when no CLI option was passed."""
+    assert _llm_d_benchmark_model_hint(
+        None, None, {"models": "tiny"}, None
+    ) == "tiny"
+
+
+def test_llm_d_benchmark_hint_falls_back_to_final_vars_model(tmp_path):
+    """final_vars.model is the last fallback before None."""
+    assert _llm_d_benchmark_model_hint(
+        None, None, {"model": "facebook/opt-125m"}, None
+    ) == "facebook/opt-125m"
+
+
+def test_llm_d_benchmark_hint_ignores_unreadable_metadata(tmp_path):
+    """Broken metadata falls through to the models string."""
+    result_dir = tmp_path / "broken"
+    result_dir.mkdir()
+    (result_dir / "test-metadata.json").write_text("{not json")
+
+    assert _llm_d_benchmark_model_hint(None, "tiny", {}, result_dir) == "tiny"
+
+
+def test_llm_d_benchmark_hint_none_when_nothing_available(tmp_path):
+    """No model, metadata, or models input yields None."""
+    assert _llm_d_benchmark_model_hint(None, None, {}, None) is None
 
 
 # ---------------------------------------------------------------------------

@@ -343,6 +343,68 @@ def test_find_data_access_pod_prefers_explicit(tmp_path):
     assert backend._find_data_access_pod(cfg) == "explicit-pod"
 
 
+def test_find_data_access_pod_warns_on_single_name_fallback(
+    tmp_path, capsys, monkeypatch
+):
+    cfg = _cfg(tmp_path)
+
+    def fake_capture(_cfg, *args):
+        if "-l" in args:
+            return subprocess.CompletedProcess(args=[], returncode=0, stdout="")
+        return subprocess.CompletedProcess(
+            args=[],
+            returncode=0,
+            stdout="pod/foo-access-to-harness-data-abc\n",
+        )
+
+    monkeypatch.setattr(backend, "_kubectl_capture", fake_capture)
+
+    assert (
+        backend._find_data_access_pod(cfg) == "foo-access-to-harness-data-abc"
+    )
+    err = capsys.readouterr().err
+    assert "foo-access-to-harness-data-abc" in err
+    assert "falling back to name match" in err
+
+
+def test_find_data_access_pod_refuses_ambiguous_name_fallback(
+    tmp_path, capsys, monkeypatch
+):
+    cfg = _cfg(tmp_path)
+
+    def fake_capture(_cfg, *args):
+        if "-l" in args:
+            return subprocess.CompletedProcess(args=[], returncode=0, stdout="")
+        return subprocess.CompletedProcess(
+            args=[],
+            returncode=0,
+            stdout=(
+                "pod/a-access-to-harness-data-1\n"
+                "pod/b-access-to-harness-data-2\n"
+            ),
+        )
+
+    monkeypatch.setattr(backend, "_kubectl_capture", fake_capture)
+
+    assert backend._find_data_access_pod(cfg) is None
+    err = capsys.readouterr().err
+    assert "multiple data-access pods" in err
+    assert "llmdbenchmark_data_access_pod" in err
+
+
+def test_find_data_access_pod_returns_none_without_matches(
+    tmp_path, monkeypatch
+):
+    cfg = _cfg(tmp_path)
+
+    def fake_capture(_cfg, *args):
+        return subprocess.CompletedProcess(args=[], returncode=0, stdout="")
+
+    monkeypatch.setattr(backend, "_kubectl_capture", fake_capture)
+
+    assert backend._find_data_access_pod(cfg) is None
+
+
 def test_normalize_pvc_invokes_normalizer(tmp_path, monkeypatch):
     cfg = _cfg(tmp_path)
     run_dir = tmp_path / "workspace" / "inference-perf-demo_1"
