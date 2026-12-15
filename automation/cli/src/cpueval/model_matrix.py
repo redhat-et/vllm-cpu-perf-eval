@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Iterable, Optional
 
 import yaml
 
@@ -42,6 +42,7 @@ class ModelSpec:
     full_name: str
     gated: bool = False
     excluded_workloads: frozenset[str] = frozenset()
+    context_length: Optional[int] = None
 
 
 def _load_matrix() -> list[dict[str, Any]]:
@@ -68,6 +69,9 @@ def _matrix_models(suite: str) -> list[ModelSpec]:
                 gated=bool(entry.get("gated", False)),
                 excluded_workloads=frozenset(
                     entry.get("excluded_workloads") or []
+                ),
+                context_length=(
+                    int(entry.get("context_length") or 0) or None
                 ),
             )
         )

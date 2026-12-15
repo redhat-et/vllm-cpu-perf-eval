@@ -98,6 +98,48 @@ def test_guidellm_profile_uses_placeholders_and_workload_tokens(tmp_path):
     assert spec["data"][0]["output_tokens"] == 2048
 
 
+def test_inference_perf_profile_scales_to_small_context(tmp_path):
+    cfg = _cfg(
+        tmp_path,
+        workload="chat",
+        model_context_length=1024,
+    )
+    profile = yaml.safe_load(backend.build_inference_perf_profile(cfg))
+    replay = profile["data"]["conversation_replay"]
+
+    assert replay["max_model_len"] == 1024
+    assert replay["shared_system_prompt_len"] <= 128
+    assert replay["input_tokens_per_turn"]["max"] <= 256
+    assert replay["output_tokens_per_turn"]["max"] <= 256
+    assert replay["turns_per_conversation"]["max"] == 1
+
+
+def test_guidellm_profile_scales_to_small_context(tmp_path):
+    cfg = _cfg(
+        tmp_path,
+        harness="guidellm",
+        model_context_length=1024,
+    )
+    profile = yaml.safe_load(backend.build_guidellm_profile(cfg))
+    data = profile["spec"]["data"][0]
+
+    assert data["prompt_tokens"] <= 256
+    assert data["output_tokens"] <= 256
+
+
+def test_batch_generation_keeps_large_output_when_context_allows(tmp_path):
+    cfg = _cfg(
+        tmp_path,
+        workload="batch_generation",
+        model_context_length=8192,
+    )
+    profile = yaml.safe_load(backend.build_inference_perf_profile(cfg))
+    replay = profile["data"]["conversation_replay"]
+
+    assert replay["output_tokens_per_turn"]["max"] <= 4096
+    assert replay["shared_system_prompt_len"] <= 1024
+
+
 def test_guidellm_dry_run_writes_profile_and_harness_command(tmp_path, capsys):
     cfg = _cfg(tmp_path, harness="guidellm")
     workspace = backend.run(cfg)
@@ -258,6 +300,69 @@ def test_normalize_results_fills_hardware_and_tpot(tmp_path):
         "latency"
     ]
     assert latency["time_per_output_token"]["mean"] == 100.0
+
+
+def test_find_data_access_pod_prefers_explicit(tmp_path):
+    cfg = _cfg(tmp_path, data_access_pod="explicit-pod")
+    assert backend._find_data_access_pod(cfg) == "explicit-pod"
+
+
+def test_normalize_pvc_invokes_normalizer(tmp_path, monkeypatch):
+    cfg = _cfg(tmp_path)
+    run_dir = tmp_path / "workspace" / "inference-perf-demo_1"
+    run_dir.mkdir(parents=True)
+    calls: list[tuple[str, ...]] = []
+
+    monkeypatch.setattr(
+        backend, "_find_data_access_pod", lambda _cfg: "data-pod"
+    )
+
+    def fake_kubectl(_cfg, *args):
+        calls.append(args)
+        return 0
+
+    monkeypatch.setattr(backend, "_kubectl_run", fake_kubectl)
+
+    backend._normalize_pvc(cfg, [run_dir])
+
+    assert any(args[0] == "cp" for args in calls)
+    exec_calls = [args for args in calls if "exec" in args]
+    assert len(exec_calls) == 1
+    assert "/requests/inference-perf-demo_1" in exec_calls[0]
+    assert "--hardware" in exec_calls[0]
+    assert "Intel(R) Xeon(R) 6767P" in exec_calls[0]
+
+
+def test_normalize_pvc_skips_without_pod(tmp_path, monkeypatch, capsys):
+    cfg = _cfg(tmp_path)
+    calls: list[tuple] = []
+    monkeypatch.setattr(
+        backend, "_find_data_access_pod", lambda _cfg: None
+    )
+    monkeypatch.setattr(
+        backend,
+        "_kubectl_run",
+        lambda *args, **kwargs: calls.append(args) or 0,
+    )
+
+    backend._normalize_pvc(cfg, [tmp_path])
+
+    assert calls == []
+    assert "skipping PVC normalization" in capsys.readouterr().err
+
+
+def test_normalize_pvc_disabled(tmp_path, monkeypatch):
+    cfg = _cfg(tmp_path, normalize_pvc=False)
+    calls: list[tuple] = []
+    monkeypatch.setattr(
+        backend,
+        "_kubectl_run",
+        lambda *args, **kwargs: calls.append(args) or 0,
+    )
+
+    backend._normalize_pvc(cfg, [tmp_path])
+
+    assert calls == []
 
 
 def test_teardown_runs_when_workload_fails(tmp_path, monkeypatch):
