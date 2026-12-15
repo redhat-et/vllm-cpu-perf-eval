@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import subprocess
 import sys
 from pathlib import Path
 
@@ -257,6 +258,28 @@ def test_normalize_results_fills_hardware_and_tpot(tmp_path):
         "latency"
     ]
     assert latency["time_per_output_token"]["mean"] == 100.0
+
+
+def test_teardown_runs_when_workload_fails(tmp_path, monkeypatch):
+    cfg = _cfg(
+        tmp_path,
+        reuse_dut=True,
+        teardown=True,
+        dry_run=False,
+    )
+    calls: list[list[str]] = []
+
+    def fake_run(_cfg, command):
+        calls.append(command)
+        if "run" in command:
+            raise subprocess.CalledProcessError(1, command)
+
+    monkeypatch.setattr(backend, "_run_command", fake_run)
+
+    with pytest.raises(subprocess.CalledProcessError):
+        backend.run(cfg)
+
+    assert any("teardown" in command for command in calls)
 
 
 def test_main_dry_run_returns_zero(tmp_path, capsys):

@@ -465,8 +465,31 @@ def run(cfg: LlmDBenchmarkConfig) -> Path:
             print("+ " + shlex.join(command))
         return workspace
 
-    for command in commands:
-        _run_command(cfg, command)
+    # Keep teardown out of the normal sequence so it still runs when a
+    # workload fails. A failed matrix leg should not leave its DUT behind.
+    teardown_command: Optional[list[str]] = None
+    if cfg.teardown and commands and "teardown" in commands[-1]:
+        teardown_command = commands[-1]
+        commands = commands[:-1]
+
+    run_error: Optional[subprocess.CalledProcessError] = None
+    try:
+        for command in commands:
+            _run_command(cfg, command)
+    except subprocess.CalledProcessError as exc:
+        run_error = exc
+        raise
+    finally:
+        if teardown_command is not None:
+            try:
+                _run_command(cfg, teardown_command)
+            except subprocess.CalledProcessError as exc:
+                if run_error is None:
+                    raise
+                print(
+                    f"warning: teardown failed after run failure: {exc}",
+                    file=sys.stderr,
+                )
 
     run_dirs = _find_run_dirs(workspace)
     if not run_dirs:
