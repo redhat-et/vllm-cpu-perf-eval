@@ -6,18 +6,26 @@ a thin dispatcher and the migration backend remains usable outside cpueval.
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
+from pathlib import Path
 from typing import Any, Optional
 
+from cpueval.model_matrix import (
+    expand_combinations,
+    resolve_cores,
+    resolve_models,
+    resolve_workloads,
+)
 from cpueval.paths import get_repo_root
 
 _FIRST_SLICE_SUITES = {"concurrent-load"}
 
 
 def _single_value(value: Any, name: str) -> str:
-    """Require one value; the first slice does not fan out a matrix."""
+    """Require one value for the single-combination compatibility helper."""
     if value is None or str(value).strip() == "":
         raise ValueError(
             f"{name} is required for the llm-d-benchmark backend"
@@ -52,25 +60,7 @@ def _extra(
     return default
 
 
-def build_command(
-    final_vars: dict[str, Any],
-    dry_run: bool = False,
-) -> list[str]:
-    """Build the wrapper command from merged cpueval extra vars.
-
-    Raises:
-        ValueError: If the first-slice constraints are not met.
-    """
-    model = _single_value(
-        final_vars.get("models") or final_vars.get("model"),
-        "model",
-    )
-    workload = _single_value(
-        final_vars.get("workloads") or final_vars.get("workload"),
-        "workload",
-    )
-    cores = _single_value(final_vars.get("cores"), "cores")
-
+def _nodes(final_vars: dict[str, Any]) -> tuple[str, str]:
     dut_node = _extra(final_vars, "dut_node", "LLMDBENCH_DUT_NODE")
     harness_node = _extra(
         final_vars, "harness_node", "LLMDBENCH_HARNESS_NODE"
@@ -85,7 +75,18 @@ def build_command(
         raise ValueError(
             "llmdbenchmark_dut_node and llmdbenchmark_harness_node must differ"
         )
+    return str(dut_node), str(harness_node)
 
+
+def _build_command_for(
+    model: str,
+    workload: str,
+    cores: str,
+    final_vars: dict[str, Any],
+    dry_run: bool,
+) -> list[str]:
+    """Build one wrapper command for a resolved model/workload/core."""
+    dut_node, harness_node = _nodes(final_vars)
     wrapper = (
         get_repo_root()
         / "automation"
@@ -104,9 +105,9 @@ def build_command(
         "--cores",
         cores,
         "--dut-node",
-        str(dut_node),
+        dut_node,
         "--harness-node",
-        str(harness_node),
+        harness_node,
     ]
 
     optional = (
@@ -152,26 +153,110 @@ def build_command(
     return command
 
 
+def latest_result_dir(results_root: Path) -> Optional[Path]:
+    """Return the newest llm-d-benchmark result directory under a root."""
+    if not results_root.exists():
+        return None
+
+    candidates: list[Path] = []
+    for metadata_path in results_root.rglob("test-metadata.json"):
+        try:
+            metadata = json.loads(metadata_path.read_text())
+        except (OSError, json.JSONDecodeError):
+            continue
+        if metadata.get("execution_backend") != "llm-d-benchmark":
+            continue
+        candidates.append(metadata_path.parent)
+
+    if not candidates:
+        return None
+    return max(candidates, key=lambda path: path.stat().st_mtime)
+
+
+def build_command(
+    final_vars: dict[str, Any],
+    dry_run: bool = False,
+) -> list[str]:
+    """Build one wrapper command; requires single model/core/workload values."""
+    model = _single_value(
+        final_vars.get("models") or final_vars.get("model"),
+        "model",
+    )
+    workload = _single_value(
+        final_vars.get("workloads") or final_vars.get("workload"),
+        "workload",
+    )
+    cores = _single_value(final_vars.get("cores"), "cores")
+    return _build_command_for(model, workload, cores, final_vars, dry_run)
+
+
+def build_commands(
+    final_vars: dict[str, Any],
+    dry_run: bool = False,
+) -> list[list[str]]:
+    """Expand the concurrent-load matrix into one wrapper command per combo."""
+    phase = str(final_vars.get("phase", "1")).strip()
+    if phase not in {"", "1", "1.0"}:
+        raise ValueError(
+            "the llm-d-benchmark backend currently supports phase 1 only; "
+            "use --workloads to select workloads instead of phase 2/3"
+        )
+
+    models = resolve_models(
+        final_vars.get("models") or final_vars.get("model"),
+        suite="concurrent-load",
+        skip_models=final_vars.get("skip_models"),
+    )
+    cores = resolve_cores(final_vars.get("cores"))
+    workloads = resolve_workloads(
+        final_vars.get("workloads") or final_vars.get("workload")
+    )
+    combinations = expand_combinations(models, cores, workloads)
+    return [
+        _build_command_for(
+            model.full_name,
+            workload,
+            str(core),
+            final_vars,
+            dry_run,
+        )
+        for model, core, workload in combinations
+    ]
+
+
 def run_llm_d_benchmark_suite(
     suite: str,
     final_vars: dict[str, Any],
     dry_run: bool = False,
 ) -> int:
-    """Run the shared wrapper for a migrated suite.
-
-    Raises:
-        ValueError: If the suite is not wired for this backend yet.
-    """
+    """Run the shared wrapper for every expanded suite combination."""
     if suite not in _FIRST_SLICE_SUITES:
         supported = ", ".join(sorted(_FIRST_SLICE_SUITES))
         raise ValueError(
             f"suite '{suite}' is not wired to the llm-d-benchmark backend "
             f"yet; supported: {supported}"
         )
-    command = build_command(final_vars, dry_run=dry_run)
-    return subprocess.run(
-        command,
-        cwd=get_repo_root(),
-        stdout=sys.stdout,
-        stderr=sys.stderr,
-    ).returncode
+
+    commands = build_commands(final_vars, dry_run=dry_run)
+    print(f"llm-d-benchmark backend: {len(commands)} combination(s)")
+    if not _as_bool(_extra(final_vars, "reuse_dut", default=False)):
+        print(
+            "warning: each combination runs standup; set "
+            "llmdbenchmark_reuse_dut=true to reuse an existing DUT",
+            file=sys.stderr,
+        )
+
+    continue_on_error = _as_bool(final_vars.get("continue_on_error", False))
+    exit_code = 0
+    for command in commands:
+        returncode = subprocess.run(
+            command,
+            cwd=get_repo_root(),
+            stdout=sys.stdout,
+            stderr=sys.stderr,
+        ).returncode
+        if returncode != 0:
+            exit_code = returncode
+            if not continue_on_error:
+                break
+    return exit_code
