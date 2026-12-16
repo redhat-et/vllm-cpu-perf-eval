@@ -490,6 +490,72 @@ def test_run_teardown_only_skips_results(tmp_path, monkeypatch):
     assert not (cfg.results_dir / cfg.model.replace("/", "__")).exists()
 
 
+def test_run_teardown_only_skips_profile_validation(tmp_path, monkeypatch):
+    """Invalid workloads must not block teardown-only cleanup."""
+    cfg = _cfg(
+        tmp_path,
+        teardown_only=True,
+        dry_run=False,
+        harness="guidellm",
+        workload="not-a-workload",
+    )
+    calls: list[list[str]] = []
+    monkeypatch.setattr(
+        backend, "_run_command", lambda _cfg, command: calls.append(command)
+    )
+
+    result = backend.run(cfg)
+
+    assert result == cfg.workspace
+    assert len(calls) == 1
+    assert "teardown" in calls[0]
+
+
+def test_run_teardown_only_writes_status(tmp_path, monkeypatch):
+    cfg = _cfg(tmp_path, teardown_only=True, dry_run=False)
+    status = tmp_path / "teardown-status.txt"
+    monkeypatch.setattr(backend, "_run_command", lambda _cfg, _command: None)
+
+    backend.run(cfg, teardown_status_file=status)
+
+    assert status.read_text().strip() == "ok"
+
+
+def test_run_teardown_only_writes_failed_status(tmp_path, monkeypatch):
+    cfg = _cfg(tmp_path, teardown_only=True, dry_run=False)
+    status = tmp_path / "teardown-status.txt"
+
+    def fake_run(_cfg, command):
+        raise subprocess.CalledProcessError(1, command)
+
+    monkeypatch.setattr(backend, "_run_command", fake_run)
+
+    with pytest.raises(subprocess.CalledProcessError):
+        backend.run(cfg, teardown_status_file=status)
+
+    assert status.read_text().startswith("failed")
+
+
+def test_run_writes_teardown_status_on_success(tmp_path, monkeypatch):
+    cfg = _cfg(tmp_path, teardown=True, dry_run=False)
+    status = tmp_path / "teardown-status.txt"
+    run_dir = tmp_path / "workspace" / "inference-perf-demo_1"
+    run_dir.mkdir(parents=True)
+    destination = tmp_path / "results" / "dest"
+    destination.mkdir(parents=True)
+
+    monkeypatch.setattr(backend, "_run_command", lambda _cfg, _command: None)
+    monkeypatch.setattr(backend, "_find_run_dirs", lambda _ws: [run_dir])
+    monkeypatch.setattr(backend, "_copy_results", lambda _cfg, _dirs: destination)
+    monkeypatch.setattr(backend, "_normalize_results", lambda _cfg, _dest: None)
+    monkeypatch.setattr(backend, "_normalize_pvc", lambda _cfg, _dirs: None)
+
+    result = backend.run(cfg, teardown_status_file=status)
+
+    assert result == destination
+    assert status.read_text().strip() == "ok"
+
+
 def test_validate_rejects_teardown_only_with_reuse(tmp_path):
     cfg = _cfg(tmp_path, teardown_only=True, reuse_dut=True)
 
@@ -503,7 +569,7 @@ def test_main_writes_result_file(tmp_path, monkeypatch):
     result_dir = tmp_path / "results" / "run"
     result_dir.mkdir(parents=True)
     result_file = tmp_path / "result.txt"
-    monkeypatch.setattr(backend, "run", lambda _cfg: result_dir)
+    monkeypatch.setattr(backend, "run", lambda _cfg, **_kw: result_dir)
 
     exit_code = backend.main(
         [
@@ -530,11 +596,52 @@ def test_main_writes_result_file(tmp_path, monkeypatch):
     assert result_file.read_text().strip() == str(result_dir)
 
 
+def test_main_result_file_write_failure_returns_nonzero(
+    tmp_path, monkeypatch, capsys
+):
+    repo = tmp_path / "llmdbenchmark"
+    repo.mkdir()
+    result_dir = tmp_path / "results" / "run"
+    result_dir.mkdir(parents=True)
+    # A directory cannot be written as a file.
+    result_file = tmp_path / "result-dir"
+    result_file.mkdir()
+    monkeypatch.setattr(backend, "run", lambda _cfg, **_kw: result_dir)
+
+    exit_code = backend.main(
+        [
+            "--model",
+            "facebook/opt-125m",
+            "--dut-node",
+            "fp1.example.com",
+            "--harness-node",
+            "fp2.example.com",
+            "--workload",
+            "chat",
+            "--cores",
+            "8",
+            "--llmdbenchmark-repo",
+            str(repo),
+            "--workspace",
+            str(tmp_path / "workspace"),
+            "--result-file",
+            str(result_file),
+        ]
+    )
+
+    assert exit_code == 1
+    captured = capsys.readouterr()
+    assert f"results: {result_dir}" in captured.out
+    assert "could not write result file" in captured.err
+
+
 def test_main_teardown_only_skips_result_file(tmp_path, monkeypatch):
     repo = tmp_path / "llmdbenchmark"
     repo.mkdir()
     result_file = tmp_path / "result.txt"
-    monkeypatch.setattr(backend, "run", lambda _cfg: tmp_path / "workspace")
+    monkeypatch.setattr(
+        backend, "run", lambda _cfg, **_kw: tmp_path / "workspace"
+    )
 
     exit_code = backend.main(
         [

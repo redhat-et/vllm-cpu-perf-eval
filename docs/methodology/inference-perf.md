@@ -69,9 +69,11 @@ runs it as a harness pod:
   --extra llmdbenchmark_teardown=true
 ```
 
-The wrapper scales the profile to `llmdbenchmark_model_context_length`
-(matrix models inherit `context_length` automatically), so no separate
-server-side `test-workloads.yml` entry is needed. See
+The wrapper sizes the profile to the model's context: matrix models use their
+`context_length` from `models/llm-models/model-matrix.yaml` when present, and
+`llmdbenchmark_model_context_length` only applies to models without a matrix
+value (the matrix value wins when both are set). No separate server-side
+`test-workloads.yml` entry is needed. See
 [Kubernetes and OpenShift Benchmarking](../kubernetes-benchmarking.md) for
 prerequisites, standup policies, and the full extras list.
 
