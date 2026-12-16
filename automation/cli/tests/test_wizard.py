@@ -5,6 +5,7 @@ import typer
 
 from cpueval.suite_registry import SuiteRegistry
 from cpueval.wizard import (
+    WizardResult,
     build_params_from_answers,
     get_host_env_status,
     run_wizard,
@@ -176,6 +177,7 @@ def test_wizard_concurrent_load_tailored_flow(host_env):
         Console(),
         inputs=[
             _suite_menu_index("concurrent-load"),
+            "",
             "y",
             "tiny",
             "32",
@@ -193,6 +195,7 @@ def test_wizard_concurrent_load_tailored_flow(host_env):
 
     assert result is not None
     assert result.suite == "concurrent-load"
+    assert result.execution_backend == "legacy"
     assert result.models == "tiny"
     assert result.cores == "32"
     assert result.workloads == "chat"
@@ -214,6 +217,81 @@ def test_wizard_cancel_at_launch(host_env):
     )
 
     assert result is None
+
+
+def test_build_params_includes_execution_backend_and_extras():
+    registry = SuiteRegistry()
+    suite = registry.get_suite("concurrent-load")
+    assert suite is not None
+
+    result = build_params_from_answers(
+        suite,
+        {"models": "tiny", "cores": "8", "workloads": "chat"},
+        execution_backend="llm-d-benchmark",
+        backend_extras=[
+            "llmdbenchmark_dut_node=fp1.example.com",
+            "llmdbenchmark_teardown=true",
+        ],
+    )
+
+    assert result.execution_backend == "llm-d-benchmark"
+    assert result.extra == [
+        "llmdbenchmark_dut_node=fp1.example.com",
+        "llmdbenchmark_teardown=true",
+    ]
+
+
+def test_as_execute_kwargs_includes_execution_backend():
+    result = WizardResult(
+        suite="concurrent-load",
+        execution_backend="llm-d-benchmark",
+    )
+
+    assert result.as_execute_kwargs()["execution_backend"] == (
+        "llm-d-benchmark"
+    )
+
+
+def test_wizard_llm_d_backend_flow(host_env):
+    from rich.console import Console
+
+    result = run_wizard(
+        Console(),
+        inputs=[
+            _suite_menu_index("concurrent-load"),
+            "llm-d-benchmark",
+            "fp1.example.com",
+            "fp2.example.com",
+            "/repo/llm-d-benchmark",
+            "/kube/config",
+            "",
+            "",
+            "y",
+            "n",
+            "",
+            "y",
+            "y",
+            "y",
+        ],
+    )
+
+    assert result is not None
+    assert result.execution_backend == "llm-d-benchmark"
+    extra = result.extra or []
+    assert "llmdbenchmark_dut_node=fp1.example.com" in extra
+    assert "llmdbenchmark_harness_node=fp2.example.com" in extra
+    assert "llmdbenchmark_repo=/repo/llm-d-benchmark" in extra
+    assert "llmdbenchmark_kubeconfig=/kube/config" in extra
+    assert "llmdbenchmark_teardown=true" in extra
+    assert not any("storage_class" in item for item in extra)
+    assert not any("service_account" in item for item in extra)
+
+
+def test_wizard_rejects_unknown_forced_backend(host_env):
+    from rich.console import Console
+
+    with pytest.raises(typer.Exit):
+        run_wizard(Console(), inputs=[], force_execution_backend="bogus")
 
 
 def test_embedding_suite_supports_cpu_pinning():

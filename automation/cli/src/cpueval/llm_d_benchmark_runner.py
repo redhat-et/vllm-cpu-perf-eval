@@ -26,6 +26,8 @@ from cpueval.paths import get_repo_root
 
 _FIRST_SLICE_SUITES = {"concurrent-load"}
 
+SUPPORTED_SUITES = frozenset(_FIRST_SLICE_SUITES)
+
 _STANDUP_POLICIES = {"group", "combination", "reuse"}
 
 
