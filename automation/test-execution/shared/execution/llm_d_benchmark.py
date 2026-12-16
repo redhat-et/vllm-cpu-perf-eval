@@ -525,15 +525,18 @@ def _run_command(cfg: LlmDBenchmarkConfig, command: list[str]) -> None:
 def _write_inputs(
     cfg: LlmDBenchmarkConfig,
     workspace: Path,
+    *,
+    with_profile: bool = True,
 ) -> tuple[Path, Path]:
     """Write the generated profile and cluster-config."""
     workspace.mkdir(parents=True, exist_ok=True)
 
     profile_path = workspace / f"profile-{cfg.harness}.yaml"
-    if cfg.harness == "guidellm":
-        profile_path.write_text(build_guidellm_profile(cfg))
-    else:
-        profile_path.write_text(build_inference_perf_profile(cfg))
+    if with_profile:
+        if cfg.harness == "guidellm":
+            profile_path.write_text(build_guidellm_profile(cfg))
+        else:
+            profile_path.write_text(build_inference_perf_profile(cfg))
 
     cluster_config_path = workspace / "cluster-config.yaml"
     cluster_config_path.write_text(
@@ -800,7 +803,29 @@ def _copy_results(cfg: LlmDBenchmarkConfig, run_dirs: list[Path]) -> Path:
     return destination
 
 
-def run(cfg: LlmDBenchmarkConfig) -> Path:
+def _write_teardown_status(
+    path: Optional[Path], ok: bool, detail: str = ""
+) -> None:
+    """Record whether teardown completed for a matrix leg."""
+    if path is None:
+        return
+    text = "ok" if ok else "failed"
+    if detail:
+        text += f": {detail}"
+    try:
+        path.write_text(text + "\n")
+    except OSError as exc:
+        print(
+            f"warning: could not write teardown status {path}: {exc}",
+            file=sys.stderr,
+        )
+
+
+def run(
+    cfg: LlmDBenchmarkConfig,
+    *,
+    teardown_status_file: Optional[Path] = None,
+) -> Path:
     """Run one CPU benchmark through llm-d-benchmark.
 
     Returns:
@@ -811,7 +836,9 @@ def run(cfg: LlmDBenchmarkConfig) -> Path:
         tempfile.mkdtemp(prefix="llmdbench-cpueval-")
     )
     cfg.workspace = workspace
-    profile_path, cluster_config_path = _write_inputs(cfg, workspace)
+    profile_path, cluster_config_path = _write_inputs(
+        cfg, workspace, with_profile=not cfg.teardown_only
+    )
     commands = build_commands(cfg, profile_path, cluster_config_path)
 
     if cfg.dry_run:
@@ -822,8 +849,13 @@ def run(cfg: LlmDBenchmarkConfig) -> Path:
         return workspace
 
     if cfg.teardown_only:
-        for command in commands:
-            _run_command(cfg, command)
+        try:
+            for command in commands:
+                _run_command(cfg, command)
+        except subprocess.CalledProcessError as exc:
+            _write_teardown_status(teardown_status_file, False, str(exc))
+            raise
+        _write_teardown_status(teardown_status_file, True)
         return workspace
 
     # Keep teardown out of the normal sequence so it still runs when a
@@ -845,12 +877,17 @@ def run(cfg: LlmDBenchmarkConfig) -> Path:
             try:
                 _run_command(cfg, teardown_command)
             except subprocess.CalledProcessError as exc:
+                _write_teardown_status(
+                    teardown_status_file, False, str(exc)
+                )
                 if run_error is None:
                     raise
                 print(
                     f"warning: teardown failed after run failure: {exc}",
                     file=sys.stderr,
                 )
+            else:
+                _write_teardown_status(teardown_status_file, True)
 
     run_dirs = _find_run_dirs(workspace)
     if not run_dirs:
@@ -1020,6 +1057,11 @@ def _parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
         help="Write the result directory path to this file on success",
     )
     parser.add_argument(
+        "--teardown-status-file",
+        type=Path,
+        help="Write whether teardown completed (used by the matrix runner)",
+    )
+    parser.add_argument(
         "--dry-run",
         action="store_true",
         help="Write inputs and print commands without executing",
@@ -1068,7 +1110,9 @@ def main(argv: Optional[list[str]] = None) -> int:
         dry_run=args.dry_run,
     )
     try:
-        result = run(cfg)
+        result = run(
+            cfg, teardown_status_file=args.teardown_status_file
+        )
     except (ValueError, RuntimeError, subprocess.CalledProcessError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
@@ -1087,6 +1131,7 @@ def main(argv: Optional[list[str]] = None) -> int:
                     f"{args.result_file}: {exc}",
                     file=sys.stderr,
                 )
+                return 1
     return 0
 
 

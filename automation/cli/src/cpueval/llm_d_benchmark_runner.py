@@ -387,9 +387,10 @@ def _build_groups(
             )
         group_model, group_core, group_workload = group[0]
         teardown_command: Optional[list[str]] = None
-        if policy == "group" and teardown_requested:
-            # Fail-fast cleanup: a mid-group failure skips the group's last
-            # leg (and its --teardown), so keep a teardown-only command.
+        if policy != "reuse" and teardown_requested:
+            # Fail-fast cleanup: the wrapper reports whether its own teardown
+            # ran, so the runner can recover from setup failures without
+            # duplicating a successful teardown.
             teardown_command = _build_command_for(
                 group_model.full_name,
                 group_workload,
@@ -424,6 +425,15 @@ def build_commands(
         for group in _build_groups(final_vars, dry_run)
         for command in group.commands
     ]
+
+
+def _teardown_completed(path: Path) -> bool:
+    """Return True when the wrapper reported a successful teardown."""
+    try:
+        text = path.read_text().strip()
+    except OSError:
+        return False
+    return text.split(":", 1)[0].strip().lower() == "ok"
 
 
 def run_llm_d_benchmark_suite(
@@ -479,48 +489,84 @@ def run_llm_d_benchmark_suite(
             for index, command in enumerate(group.commands):
                 leg_command = list(command)
                 result_file = Path(result_dir) / f"leg-{leg}.txt"
+                teardown_status = (
+                    Path(result_dir) / f"leg-{leg}-teardown.txt"
+                )
                 leg += 1
                 if not dry_run:
-                    leg_command.extend(["--result-file", str(result_file)])
+                    leg_command.extend(
+                        [
+                            "--result-file",
+                            str(result_file),
+                            "--teardown-status-file",
+                            str(teardown_status),
+                        ]
+                    )
                 returncode = subprocess.run(
                     leg_command,
                     cwd=get_repo_root(),
                     stdout=sys.stdout,
                     stderr=sys.stderr,
                 ).returncode
-                if returncode == 0 and not dry_run:
-                    try:
-                        reported = result_file.read_text().strip()
-                    except OSError:
-                        reported = ""
-                    if reported:
-                        result_paths.append(Path(reported))
-                if returncode != 0:
-                    exit_code = returncode
-                    if not continue_on_error:
-                        if (
-                            group.teardown_command is not None
-                            and index != last_index
-                        ):
-                            # The group's last leg (which carries --teardown)
-                            # never runs, so clean up its DUT here.
+                if returncode == 0:
+                    if not dry_run:
+                        try:
+                            reported = result_file.read_text().strip()
+                        except OSError:
+                            reported = ""
+                        if reported:
+                            reported_path = Path(reported)
+                            if not reported_path.is_absolute():
+                                reported_path = (
+                                    get_repo_root() / reported_path
+                                )
+                            result_paths.append(reported_path.resolve())
+                    continue
+
+                exit_code = returncode
+                is_standup_leg = "--reuse-dut" not in command
+                is_last_leg = index == last_index
+                if is_standup_leg and not is_last_leg:
+                    print(
+                        "warning: standup failed for "
+                        f"{group.model} ({group.cores} cores); skipping the "
+                        "remaining workloads in this group",
+                        file=sys.stderr,
+                    )
+
+                # A workload failure mid-group can keep reusing the DUT when
+                # the matrix continues; a standup failure cannot.
+                if continue_on_error and not is_standup_leg and not is_last_leg:
+                    continue
+
+                if group.teardown_command is not None:
+                    if _teardown_completed(teardown_status):
+                        print(
+                            "teardown: wrapper already removed the DUT for "
+                            f"{group.model} ({group.cores} cores)",
+                            file=sys.stderr,
+                        )
+                    else:
+                        print(
+                            "teardown: cleaning up DUT for "
+                            f"{group.model} ({group.cores} cores) after a "
+                            "failed leg",
+                            file=sys.stderr,
+                        )
+                        cleanup_rc = subprocess.run(
+                            group.teardown_command,
+                            cwd=get_repo_root(),
+                            stdout=sys.stdout,
+                            stderr=sys.stderr,
+                        ).returncode
+                        if cleanup_rc != 0:
                             print(
-                                "teardown: cleaning up DUT for "
-                                f"{group.model} ({group.cores} cores) after "
-                                "a failed leg",
+                                "warning: teardown after failure returned "
+                                f"{cleanup_rc}; remove the DUT manually",
                                 file=sys.stderr,
                             )
-                            cleanup_rc = subprocess.run(
-                                group.teardown_command,
-                                cwd=get_repo_root(),
-                                stdout=sys.stdout,
-                                stderr=sys.stderr,
-                            ).returncode
-                            if cleanup_rc != 0:
-                                print(
-                                    "warning: teardown after failure returned "
-                                    f"{cleanup_rc}; remove the DUT manually",
-                                    file=sys.stderr,
-                                )
-                        return exit_code, result_paths
+
+                if not continue_on_error:
+                    return exit_code, result_paths
+                break
     return exit_code, result_paths
