@@ -8,9 +8,11 @@ load and core-sweep suites, while inference-perf adds multi-stage concurrency
 sweeps, conversation replay, and goodput/SLO reporting.
 
 !!! note
-    Phase 1 adds the adapter, curated CPU workloads, Ansible role, metrics
-    parsing, and tests. Trace replay, synthetic agentic workloads, embeddings,
-    rerank, and audio are deferred to a later feature PR.
+    Phase 1 adds the adapter, curated CPU workloads, metrics parsing, and
+    tests. Kubernetes/OpenShift runs use the `llm-d-benchmark` execution
+    backend; there is no Ansible inference-perf playbook on this branch.
+    Trace replay, synthetic agentic workloads, embeddings, rerank, and audio
+    are deferred to a later feature PR.
 
 ## When to use inference-perf
 
@@ -42,11 +44,15 @@ All four use `data.type: conversation_replay` and `api.type: completion`, as in
 the upstream catalog. CPU runs disable the upstream interactive-chat simulated
 tool latency; set `tool_call_latency_sec` in `extra_args` to restore it.
 
-To run an unmodified upstream config, pass it with `--config-file` (CLI) or
-`inference_perf_config_file` (Ansible). The adapter writes it to the results
-directory unchanged.
+To run an unmodified upstream config, pass it with `--config-file` to the
+shared CLI. The `llm-d-benchmark` wrapper generates its own profile from the
+CPU catalog; it does not expose a raw config-file override.
 
-## Running with Ansible
+## Running with llm-d-benchmark
+
+Kubernetes and OpenShift runs use the `llm-d-benchmark` execution backend.
+The wrapper generates the inference-perf profile from the CPU catalog and
+runs it as a harness pod:
 
 ```bash
 ./cpueval run \
@@ -63,24 +69,11 @@ directory unchanged.
   --extra llmdbenchmark_teardown=true
 ```
 
-Common overrides:
-
-```bash
-# Concurrency sweep and per-stage request count
--e "inference_perf_rate=1,2,4" \
--e "inference_perf_num_requests_per_stage=20"
-
-# Separate load-generator socket/NUMA node
--e "inference_perf_cpus=16-31" \
--e "inference_perf_numa_node=0"
-
-# Existing inference-perf YAML (bypasses the curated profile)
--e "inference_perf_config_file=./my-inference-perf.yaml"
-```
-
-The playbook starts vLLM with the matching server-side context limit from
-`ansible/inventory/group_vars/all/test-workloads.yml`, runs inference-perf in
-a container, then fetches and parses the summary metrics.
+The wrapper scales the profile to `llmdbenchmark_model_context_length`
+(matrix models inherit `context_length` automatically), so no separate
+server-side `test-workloads.yml` entry is needed. See
+[Kubernetes and OpenShift Benchmarking](../kubernetes-benchmarking.md) for
+prerequisites, standup policies, and the full extras list.
 
 ## Configuration generation
 
@@ -151,9 +144,9 @@ summary report.
 ## Image architecture
 
 The official `quay.io/inference-perf/inference-perf:v0.7.1` image is
-**`linux/amd64` only**. The Ansible role fails fast on `aarch64`/`arm64`
-unless `inference_perf_container_image` points at an arm64 build. The adapter
-and CLI themselves are architecture-independent.
+**`linux/amd64` only**, and that is the harness image in the
+`llm-d-benchmark` CPU scenario. Use an amd64 cluster until a multi-arch tag is
+published. The adapter and CLI themselves are architecture-independent.
 
 Build a local arm64 image from the same Python package:
 
@@ -166,19 +159,16 @@ ENTRYPOINT ["inference-perf"]
 EOF
 ```
 
-Then set:
-
-```bash
--e "inference_perf_container_image=localhost/inference-perf:0.7.1-arm64"
-```
+Then point the scenario's harness image at the local build (see the
+`llm-d-benchmark` CPU scenario) until a multi-arch tag is published.
 
 An upstream multi-arch build proposal is tracked in
 [kubernetes-sigs/inference-perf#1202](https://github.com/kubernetes-sigs/inference-perf/pull/1202).
 
 ## Limitations
 
-- inference-perf is container-only in this framework. The `use_container:
-  false` path fails fast.
+- The Kubernetes path runs inference-perf as a harness container; there is no
+  host-native mode.
 - Concurrent stages are request-count based; there is no duration-based stage
   in Phase 1. Use the wrapper's `llmdbenchmark_max_requests` extra to bound
   run time.
