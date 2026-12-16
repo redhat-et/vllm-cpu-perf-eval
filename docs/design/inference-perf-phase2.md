@@ -202,7 +202,8 @@ Additional changes:
   - rerank models,
   - agentic/trace replay context limits,
   - audio/multimodal models.
-- Add `benchmark_inference_perf` role options for:
+- If the legacy host path is revived, add `benchmark_inference_perf` role
+  options for:
   - trace source path or URL,
   - data type and API type overrides,
   - multimodal/audio dataset path,
@@ -242,9 +243,9 @@ inference-perf. It requires an **amd64 Linux host** with:
 
 Suggested smoke run:
 
-> This legacy host-path recipe is deferred until an amd64 Linux host is
-> available. The llm-d-benchmark wrapper is the preferred execution path for
-> Kubernetes and OpenShift.
+> This legacy host-path recipe is not carried on this branch — inference-perf
+> runs use the llm-d-benchmark wrapper. It is retained here for reference if
+> the host path is revived on an amd64 Linux host.
 
 ```bash
 export DUT_HOSTNAME=<amd64-host>
