@@ -10,6 +10,8 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
+from dataclasses import dataclass
 from itertools import groupby
 from pathlib import Path
 from typing import Any, Optional
@@ -126,6 +128,7 @@ def _build_command_for(
     *,
     reuse_dut: bool,
     teardown: bool,
+    teardown_only: bool = False,
     model_context_length: Optional[int] = None,
 ) -> list[str]:
     """Build one wrapper command for a resolved model/workload/core."""
@@ -209,6 +212,8 @@ def _build_command_for(
         command.append("--reuse-dut")
     if teardown:
         command.append("--teardown")
+    if teardown_only:
+        command.append("--teardown-only")
     if dry_run:
         command.append("--dry-run")
     return command
@@ -294,11 +299,21 @@ def build_command(
     )
 
 
-def build_commands(
+@dataclass
+class _CommandGroup:
+    """One (model, cores) group and its optional cleanup command."""
+
+    model: str
+    cores: str
+    commands: list[list[str]]
+    teardown_command: Optional[list[str]] = None
+
+
+def _build_groups(
     final_vars: dict[str, Any],
     dry_run: bool = False,
-) -> list[list[str]]:
-    """Expand the concurrent-load matrix into one wrapper command per combo."""
+) -> list[_CommandGroup]:
+    """Expand the matrix into model/core groups with per-group cleanup."""
     phase = str(final_vars.get("phase", "1")).strip()
     if phase not in {"", "1", "1.0"}:
         raise ValueError(
@@ -337,8 +352,9 @@ def build_commands(
         )
     ]
 
-    commands: list[list[str]] = []
+    built: list[_CommandGroup] = []
     for group in groups:
+        commands: list[list[str]] = []
         for index, (model, core, workload) in enumerate(group):
             if policy == "combination":
                 reuse_dut = False
@@ -367,15 +383,57 @@ def build_commands(
                     ),
                 )
             )
-    return commands
+        group_model, group_core, group_workload = group[0]
+        teardown_command: Optional[list[str]] = None
+        if policy == "group" and teardown_requested:
+            # Fail-fast cleanup: a mid-group failure skips the group's last
+            # leg (and its --teardown), so keep a teardown-only command.
+            teardown_command = _build_command_for(
+                group_model.full_name,
+                group_workload,
+                str(group_core),
+                final_vars,
+                dry_run,
+                reuse_dut=False,
+                teardown=False,
+                teardown_only=True,
+                model_context_length=(
+                    group_model.context_length or fallback_context
+                ),
+            )
+        built.append(
+            _CommandGroup(
+                model=group_model.full_name,
+                cores=str(group_core),
+                commands=commands,
+                teardown_command=teardown_command,
+            )
+        )
+    return built
+
+
+def build_commands(
+    final_vars: dict[str, Any],
+    dry_run: bool = False,
+) -> list[list[str]]:
+    """Expand the concurrent-load matrix into one wrapper command per combo."""
+    return [
+        command
+        for group in _build_groups(final_vars, dry_run)
+        for command in group.commands
+    ]
 
 
 def run_llm_d_benchmark_suite(
     suite: str,
     final_vars: dict[str, Any],
     dry_run: bool = False,
-) -> int:
-    """Run the shared wrapper for every expanded suite combination."""
+) -> tuple[int, list[Path]]:
+    """Run the shared wrapper for every expanded suite combination.
+
+    Returns the exit code and the result directories reported by each
+    successful leg, so callers no longer need to guess with mtime.
+    """
     if suite not in _FIRST_SLICE_SUITES:
         supported = ", ".join(sorted(_FIRST_SLICE_SUITES))
         raise ValueError(
@@ -383,8 +441,9 @@ def run_llm_d_benchmark_suite(
             f"yet; supported: {supported}"
         )
 
-    commands = build_commands(final_vars, dry_run=dry_run)
-    print(f"llm-d-benchmark backend: {len(commands)} combination(s)")
+    groups = _build_groups(final_vars, dry_run=dry_run)
+    combination_count = sum(len(group.commands) for group in groups)
+    print(f"llm-d-benchmark backend: {combination_count} combination(s)")
     policy = _standup_policy(final_vars)
     teardown = _as_bool(_extra(final_vars, "teardown", default=False))
     if policy == "group":
@@ -408,15 +467,58 @@ def run_llm_d_benchmark_suite(
 
     continue_on_error = _as_bool(final_vars.get("continue_on_error", False))
     exit_code = 0
-    for command in commands:
-        returncode = subprocess.run(
-            command,
-            cwd=get_repo_root(),
-            stdout=sys.stdout,
-            stderr=sys.stderr,
-        ).returncode
-        if returncode != 0:
-            exit_code = returncode
-            if not continue_on_error:
-                break
-    return exit_code
+    result_paths: list[Path] = []
+    with tempfile.TemporaryDirectory(
+        prefix="llmdbench-cpueval-results-"
+    ) as result_dir:
+        leg = 0
+        for group in groups:
+            last_index = len(group.commands) - 1
+            for index, command in enumerate(group.commands):
+                leg_command = list(command)
+                result_file = Path(result_dir) / f"leg-{leg}.txt"
+                leg += 1
+                if not dry_run:
+                    leg_command.extend(["--result-file", str(result_file)])
+                returncode = subprocess.run(
+                    leg_command,
+                    cwd=get_repo_root(),
+                    stdout=sys.stdout,
+                    stderr=sys.stderr,
+                ).returncode
+                if returncode == 0 and not dry_run:
+                    try:
+                        reported = result_file.read_text().strip()
+                    except OSError:
+                        reported = ""
+                    if reported:
+                        result_paths.append(Path(reported))
+                if returncode != 0:
+                    exit_code = returncode
+                    if not continue_on_error:
+                        if (
+                            group.teardown_command is not None
+                            and index != last_index
+                        ):
+                            # The group's last leg (which carries --teardown)
+                            # never runs, so clean up its DUT here.
+                            print(
+                                "teardown: cleaning up DUT for "
+                                f"{group.model} ({group.cores} cores) after "
+                                "a failed leg",
+                                file=sys.stderr,
+                            )
+                            cleanup_rc = subprocess.run(
+                                group.teardown_command,
+                                cwd=get_repo_root(),
+                                stdout=sys.stdout,
+                                stderr=sys.stderr,
+                            ).returncode
+                            if cleanup_rc != 0:
+                                print(
+                                    "warning: teardown after failure returned "
+                                    f"{cleanup_rc}; remove the DUT manually",
+                                    file=sys.stderr,
+                                )
+                        return exit_code, result_paths
+    return exit_code, result_paths

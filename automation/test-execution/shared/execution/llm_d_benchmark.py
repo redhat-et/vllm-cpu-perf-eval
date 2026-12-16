@@ -60,6 +60,17 @@ DEFAULT_RUN_AS_USER = 0
 
 SUPPORTED_HARNESSES = {"inference-perf", "guidellm"}
 
+GUIDELLM_WORKLOAD_TOKENS = {
+    "chat": (512, 512),
+    "interactive-chat": (512, 512),
+    "reasoning": (256, 2048),
+    "summarization": (512, 512),
+    "batch-summarization-rag": (512, 512),
+    "batch_generation": (512, 4096),
+    "batch-synthetic-data-generation": (512, 4096),
+}
+SUPPORTED_WORKLOADS = frozenset(GUIDELLM_WORKLOAD_TOKENS)
+
 
 def repo_root() -> Path:
     """Return the repository root."""
@@ -119,6 +130,7 @@ class LlmDBenchmarkConfig:
     data_access_pod: Optional[str] = None
     reuse_dut: bool = False
     teardown: bool = False
+    teardown_only: bool = False
     dry_run: bool = False
 
     def validate(self) -> None:
@@ -147,6 +159,11 @@ class LlmDBenchmarkConfig:
             supported = ", ".join(sorted(SUPPORTED_HARNESSES))
             raise ValueError(
                 f"harness '{self.harness}' is not wired yet; supported: {supported}"
+            )
+        if self.teardown_only and self.reuse_dut:
+            raise ValueError(
+                "teardown_only cannot be combined with reuse_dut; refusing "
+                "to tear down a pre-existing DUT"
             )
         if self.concurrency_levels:
             for level in self.concurrency_levels.split(","):
@@ -346,18 +363,14 @@ def build_inference_perf_profile(cfg: LlmDBenchmarkConfig) -> str:
 
 def build_guidellm_profile(cfg: LlmDBenchmarkConfig) -> str:
     """Build a GuideLLM profile with llm-d render placeholders."""
-    token_defaults = {
-        "chat": (512, 512),
-        "interactive-chat": (512, 512),
-        "reasoning": (256, 2048),
-        "summarization": (512, 512),
-        "batch-summarization-rag": (512, 512),
-        "batch_generation": (512, 4096),
-        "batch-synthetic-data-generation": (512, 4096),
-    }
-    prompt_tokens, output_tokens = token_defaults.get(
-        cfg.workload, (512, 512)
-    )
+    try:
+        prompt_tokens, output_tokens = GUIDELLM_WORKLOAD_TOKENS[cfg.workload]
+    except KeyError:
+        supported = ", ".join(sorted(SUPPORTED_WORKLOADS))
+        raise ValueError(
+            f"unsupported workload '{cfg.workload}' for the GuideLLM "
+            f"profile; supported: {supported}"
+        ) from None
     profile = {
         "spec": {
             "backend": {
@@ -462,6 +475,9 @@ def build_commands(
         common.extend(["--kubeconfig", str(cfg.kubeconfig)])
 
     commands: list[list[str]] = []
+    if cfg.teardown_only:
+        return [base + ["teardown"] + common + ["-m", cfg.model]]
+
     if not cfg.reuse_dut:
         commands.append(
             base
@@ -567,23 +583,42 @@ def _kubectl_capture(
     cfg: LlmDBenchmarkConfig,
     *args: str,
 ) -> subprocess.CompletedProcess:
-    return subprocess.run(
-        [cfg.kubectl_bin, *args],
-        env=_kubectl_env(cfg),
-        text=True,
-        capture_output=True,
-        check=False,
-    )
+    try:
+        return subprocess.run(
+            [cfg.kubectl_bin, *args],
+            env=_kubectl_env(cfg),
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+    except OSError as exc:
+        print(
+            f"warning: could not run {cfg.kubectl_bin}: {exc}",
+            file=sys.stderr,
+        )
+        return subprocess.CompletedProcess(
+            args=[cfg.kubectl_bin, *args],
+            returncode=127,
+            stdout="",
+            stderr=str(exc),
+        )
 
 
 def _kubectl_run(cfg: LlmDBenchmarkConfig, *args: str) -> int:
     command = [cfg.kubectl_bin, *args]
     print("+ " + shlex.join(command), flush=True)
-    return subprocess.run(
-        command,
-        env=_kubectl_env(cfg),
-        check=False,
-    ).returncode
+    try:
+        return subprocess.run(
+            command,
+            env=_kubectl_env(cfg),
+            check=False,
+        ).returncode
+    except OSError as exc:
+        print(
+            f"warning: could not run {shlex.join(command)}: {exc}",
+            file=sys.stderr,
+        )
+        return 127
 
 
 def _find_data_access_pod(cfg: LlmDBenchmarkConfig) -> Optional[str]:
@@ -602,11 +637,23 @@ def _find_data_access_pod(cfg: LlmDBenchmarkConfig) -> Optional[str]:
         "-o",
         "name",
     )
+    labeled: list[str] = []
     if result.returncode == 0:
         for line in result.stdout.splitlines():
             name = line.removeprefix("pod/").strip()
             if name:
-                return name
+                labeled.append(name)
+    if len(labeled) == 1:
+        return labeled[0]
+    if len(labeled) > 1:
+        print(
+            "warning: multiple pods labeled role=llm-d-benchmark-data-access ("
+            + ", ".join(labeled)
+            + "); set llmdbenchmark_data_access_pod to select one; "
+            "skipping PVC normalization",
+            file=sys.stderr,
+        )
+        return None
 
     # Fallback for clusters where the label query returns nothing: match on
     # the llm-d-benchmark data-access pod name. Ambiguous matches refuse to
@@ -772,6 +819,11 @@ def run(cfg: LlmDBenchmarkConfig) -> Path:
         print(f"cluster-config: {cluster_config_path}")
         for command in commands:
             print("+ " + shlex.join(command))
+        return workspace
+
+    if cfg.teardown_only:
+        for command in commands:
+            _run_command(cfg, command)
         return workspace
 
     # Keep teardown out of the normal sequence so it still runs when a
@@ -955,6 +1007,19 @@ def _parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
         help="Tear down the deployment after the run",
     )
     parser.add_argument(
+        "--teardown-only",
+        action="store_true",
+        help=(
+            "Run only the teardown step (used to clean up a group DUT after "
+            "a failed matrix leg)"
+        ),
+    )
+    parser.add_argument(
+        "--result-file",
+        type=Path,
+        help="Write the result directory path to this file on success",
+    )
+    parser.add_argument(
         "--dry-run",
         action="store_true",
         help="Write inputs and print commands without executing",
@@ -999,6 +1064,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         data_access_pod=args.data_access_pod,
         reuse_dut=args.reuse_dut,
         teardown=args.teardown,
+        teardown_only=args.teardown_only,
         dry_run=args.dry_run,
     )
     try:
@@ -1008,8 +1074,19 @@ def main(argv: Optional[list[str]] = None) -> int:
         return 1
     if cfg.dry_run:
         print(f"workspace: {result}")
+    elif cfg.teardown_only:
+        print("teardown: complete")
     else:
         print(f"results: {result}")
+        if args.result_file is not None:
+            try:
+                args.result_file.write_text(str(result) + "\n")
+            except OSError as exc:
+                print(
+                    f"warning: could not write result file "
+                    f"{args.result_file}: {exc}",
+                    file=sys.stderr,
+                )
     return 0
 
 

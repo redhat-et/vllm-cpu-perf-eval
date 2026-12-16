@@ -49,12 +49,18 @@ directory unchanged.
 ## Running with Ansible
 
 ```bash
-cd automation/test-execution/ansible
-
-ansible-playbook llm-benchmark-inference-perf.yml \
-  -e "test_model=meta-llama/Llama-3.2-1B-Instruct" \
-  -e "inference_perf_workload=reasoning" \
-  -e "core_config_name=32cores-single-socket"
+./cpueval run \
+  --suite concurrent-load \
+  --execution-backend llm-d-benchmark \
+  --models tiny \
+  --cores 8 \
+  --workloads reasoning \
+  --extra llmdbenchmark_harness=inference-perf \
+  --extra llmdbenchmark_dut_node=<dut-node> \
+  --extra llmdbenchmark_harness_node=<harness-node> \
+  --extra 'llmdbenchmark_hardware=Intel(R) Xeon(R) 6767P' \
+  --extra llmdbenchmark_repo=/path/to/llm-d-benchmark \
+  --extra llmdbenchmark_teardown=true
 ```
 
 Common overrides:
@@ -174,9 +180,12 @@ An upstream multi-arch build proposal is tracked in
 - inference-perf is container-only in this framework. The `use_container:
   false` path fails fast.
 - Concurrent stages are request-count based; there is no duration-based stage
-  in Phase 1. Use `num_requests_per_stage` to bound run time.
-- Per-request reports are disabled by default because they are large. Set
-  `inference_perf_per_request_report=true` when debugging.
+  in Phase 1. Use the wrapper's `llmdbenchmark_max_requests` extra to bound
+  run time.
+- Per-request reports are disabled by default because they are large. The
+  llm-d-benchmark wrapper regenerates the profile on every run and does not
+  forward a per-request-report option, so they cannot be enabled through the
+  wrapper today.
 
 ## Cluster validation
 

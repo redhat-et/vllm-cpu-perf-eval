@@ -297,8 +297,9 @@ and GuideLLM are wired.
   `test-metadata.json` so existing result discovery keeps working.
 - The BR0.2 Streamlit page reads the reports directly.
 - Prism reads the same reports from the workload PVC.
-- The legacy GuideLLM/inference-perf Streamlit pages are transitional and
-  remain only for existing results.
+- The legacy GuideLLM Streamlit page is transitional and remains only for
+  existing results. The inference-perf Streamlit page and loader were removed;
+  inference-perf results are read through BR0.2 and Prism.
 
 ## Upstream follow-ups
 
