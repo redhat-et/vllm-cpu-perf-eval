@@ -921,6 +921,11 @@ def wizard(
         "--skip-doctor",
         help="Skip pre-flight health checks",
     ),
+    execution_backend: Optional[str] = typer.Option(
+        None,
+        "--execution-backend",
+        help="Force the execution backend (legacy or llm-d-benchmark)",
+    ),
 ):
     """Interactive wizard to configure and launch a benchmark."""
     console.print("\n[bold cyan]cpueval wizard[/bold cyan] — configure and launch a benchmark\n")
@@ -928,6 +933,7 @@ def wizard(
         console,
         force_dry_run=dry_run,
         force_skip_doctor=skip_doctor,
+        force_execution_backend=execution_backend,
     )
     if result is None:
         raise typer.Exit(0)

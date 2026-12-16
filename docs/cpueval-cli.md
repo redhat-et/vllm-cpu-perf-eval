@@ -338,17 +338,26 @@ parameters, and launch a run. Uses the same execution path as
 # Non-interactive flags (still prompts for suite/params unless scripted)
 ./cpueval wizard --dry-run
 ./cpueval wizard --skip-doctor
+./cpueval wizard --execution-backend llm-d-benchmark
 ```
 
 Typical flow:
 
 1. Pick a suite from the numbered menu (`chat-smoke` and `health` are listed first)
-2. Review suite defaults and **target host** env vars (`DUT_HOSTNAME`, `LOADGEN_HOSTNAME`)
-3. Choose whether to customize parameters
-4. For `concurrent-load` / `rhaiis-sweep`, customize prompts for models, CPU cores,
-   optional DUT/load-generator CPU pinning, and workloads (type a value or Enter to keep defaults).
-   For `embedding` (and other suites with pinning flags), choosing **customize** also offers
-   optional inference-server and benchmark-container CPU / NUMA prompts
+2. For suites wired to `llm-d-benchmark` (`concurrent-load`), choose the
+   execution backend (`legacy` is the default). Selecting `llm-d-benchmark`
+   prompts for DUT/harness nodes, the `llm-d-benchmark` clone, kubeconfig, and
+   optional RWX storage class / service account, and asks whether to tear down
+   the DUT. Blank answers fall back to `LLMDBENCH_*` / `KUBECONFIG` env vars or
+   wrapper defaults; `--execution-backend` skips the backend prompt.
+3. Review suite defaults and **target host** env vars (`DUT_HOSTNAME`, `LOADGEN_HOSTNAME`)
+   (the host check is skipped for `llm-d-benchmark` runs)
+4. Choose whether to customize parameters. For `concurrent-load` /
+   `rhaiis-sweep`, customize prompts for models, CPU cores, optional
+   DUT/load-generator CPU pinning, and workloads (type a value or Enter to
+   keep defaults). For `embedding` (and other suites with pinning flags),
+   choosing **customize** also offers optional inference-server and
+   benchmark-container CPU / NUMA prompts
 5. Optionally set a result tag
 6. Confirm dry-run / skip-doctor / launch
 

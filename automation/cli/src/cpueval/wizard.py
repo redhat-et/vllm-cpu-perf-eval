@@ -175,6 +175,7 @@ class WizardResult:
     extra: Optional[List[str]] = None
     dry_run: bool = False
     skip_doctor: bool = False
+    execution_backend: str = "legacy"
 
     def as_execute_kwargs(self) -> Dict[str, Any]:
         """Convert to kwargs for _execute_suite (unset fields are None)."""
@@ -212,6 +213,7 @@ class WizardResult:
             "ansible_arg": None,
             "dry_run": self.dry_run,
             "skip_doctor": self.skip_doctor,
+            "execution_backend": self.execution_backend,
         }
 
 
@@ -436,6 +438,8 @@ def build_params_from_answers(
     tag: Optional[str] = None,
     dry_run: bool = False,
     skip_doctor: bool = False,
+    execution_backend: str = "legacy",
+    backend_extras: Optional[List[str]] = None,
 ) -> WizardResult:
     """Build a WizardResult from explicit answers (used by tests and review step)."""
     result = WizardResult(
@@ -443,6 +447,7 @@ def build_params_from_answers(
         tag=tag,
         dry_run=dry_run,
         skip_doctor=skip_doctor,
+        execution_backend=execution_backend,
     )
     extra_pairs: List[str] = []
 
@@ -489,6 +494,9 @@ def build_params_from_answers(
             if error is not None:
                 raise typer.BadParameter(error)
             extra_pairs.append(f"{suite.param_mappings[field]}={value}")
+
+    if backend_extras:
+        extra_pairs.extend(backend_extras)
 
     if extra_pairs:
         result.extra = extra_pairs
@@ -700,6 +708,91 @@ def _collect_llm_matrix_answers(
     return answers
 
 
+_EXECUTION_BACKENDS = ("legacy", "llm-d-benchmark")
+
+
+def _supports_llm_d_backend(suite: Suite) -> bool:
+    """Return True when the suite is wired to the llm-d-benchmark backend."""
+    from cpueval.llm_d_benchmark_runner import SUPPORTED_SUITES
+
+    return suite.name in SUPPORTED_SUITES
+
+
+def _select_execution_backend(
+    driver: _PromptDriver,
+    suite: Suite,
+    console: Console,
+    forced: Optional[str],
+) -> str:
+    """Pick the execution backend for suites that support both paths."""
+    if not _supports_llm_d_backend(suite):
+        return "legacy"
+    if forced:
+        return forced
+    while True:
+        value = (
+            driver.prompt(
+                "Execution backend (legacy/llm-d-benchmark)",
+                default="legacy",
+            )
+            .strip()
+            .lower()
+            or "legacy"
+        )
+        if value in _EXECUTION_BACKENDS:
+            return value
+        console.print("[red]Enter 'legacy' or 'llm-d-benchmark'.[/red]")
+
+
+def _collect_llm_d_backend_extras(
+    driver: _PromptDriver,
+    console: Console,
+) -> List[str]:
+    """Collect the llm-d-benchmark extras the wrapper needs for a run."""
+    console.print(
+        "[dim]llm-d-benchmark cluster inputs (blank values fall back to "
+        "LLMDBENCH_*/KUBECONFIG env vars or wrapper defaults).[/dim]"
+    )
+    prompts = (
+        ("dut_node", "DUT node hostname", "LLMDBENCH_DUT_NODE", True),
+        (
+            "harness_node",
+            "Harness node hostname",
+            "LLMDBENCH_HARNESS_NODE",
+            True,
+        ),
+        ("repo", "llm-d-benchmark clone path", "LLMDBENCHMARK_REPO", True),
+        ("kubeconfig", "kubeconfig path", "KUBECONFIG", True),
+        (
+            "storage_class",
+            "RWX storage class (blank = wrapper default)",
+            "LLMDBENCHMARK_STORAGE_CLASS",
+            False,
+        ),
+        (
+            "service_account",
+            "Service account (blank = wrapper default)",
+            "LLMDBENCHMARK_SERVICE_ACCOUNT",
+            False,
+        ),
+    )
+    extras: List[str] = []
+    for key, label, env_name, required in prompts:
+        answer = driver.prompt(label, default=os.getenv(env_name, "")).strip()
+        if not answer and required:
+            console.print(
+                f"[yellow]warning: {label} is required (or set "
+                f"{env_name}).[/yellow]"
+            )
+        if answer:
+            extras.append(f"llmdbenchmark_{key}={answer}")
+    if driver.confirm(
+        "Tear down the DUT after the group?", default=True
+    ):
+        extras.append("llmdbenchmark_teardown=true")
+    return extras
+
+
 def _collect_answers(
     driver: _PromptDriver,
     suite: Suite,
@@ -752,6 +845,9 @@ def _collect_answers(
 def _print_summary(console: Console, suite: Suite, answers: Dict[str, str], result: WizardResult) -> None:
     console.print("\n[bold]Run summary[/bold]")
     console.print(f"  Suite: [cyan]{suite.name}[/cyan]")
+    console.print(
+        f"  Execution backend: [cyan]{result.execution_backend}[/cyan]"
+    )
     for field in _wizard_fields_for_suite(suite):
         value = answers.get(field, _default_for_field(suite, field) or "—")
         label = FIELD_META.get(field, {}).get("label", field)
@@ -787,8 +883,18 @@ def run_wizard(
     inputs: Optional[List[str]] = None,
     force_dry_run: bool = False,
     force_skip_doctor: bool = False,
+    force_execution_backend: Optional[str] = None,
 ) -> Optional[WizardResult]:
     """Run the interactive wizard. Returns None if the user cancels."""
+    if (
+        force_execution_backend is not None
+        and force_execution_backend not in _EXECUTION_BACKENDS
+    ):
+        console.print(
+            f"[red]Unknown execution backend: "
+            f"{force_execution_backend}[/red]"
+        )
+        raise typer.Exit(1)
     registry = registry or SuiteRegistry()
     suites = _sorted_suites(registry)
     if not suites:
@@ -809,13 +915,20 @@ def run_wizard(
 
     _print_defaults(console, suite)
 
-    hosts_ready = _print_target_hosts(console)
-    if not hosts_ready and not driver.confirm(
-        "Host configuration is incomplete. Continue anyway?",
-        default=False,
-    ):
-        console.print("[dim]Cancelled.[/dim]")
-        return None
+    backend = _select_execution_backend(
+        driver, suite, console, force_execution_backend
+    )
+    backend_extras: List[str] = []
+    if backend == "llm-d-benchmark":
+        backend_extras = _collect_llm_d_backend_extras(driver, console)
+    else:
+        hosts_ready = _print_target_hosts(console)
+        if not hosts_ready and not driver.confirm(
+            "Host configuration is incomplete. Continue anyway?",
+            default=False,
+        ):
+            console.print("[dim]Cancelled.[/dim]")
+            return None
 
     has_fields = bool(_wizard_fields_for_suite(suite))
     customize = False
@@ -851,6 +964,8 @@ def run_wizard(
         tag=tag,
         dry_run=dry_run,
         skip_doctor=skip_doctor,
+        execution_backend=backend,
+        backend_extras=backend_extras,
     )
     _print_summary(console, suite, answers, result)
 
