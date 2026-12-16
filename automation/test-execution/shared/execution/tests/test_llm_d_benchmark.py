@@ -159,6 +159,22 @@ def test_guidellm_profile_scales_to_small_context(tmp_path):
     assert data["output_tokens"] <= 256
 
 
+def test_guidellm_profile_reasoning_uses_256_2048(tmp_path):
+    cfg = _cfg(tmp_path, harness="guidellm", workload="reasoning")
+    profile = yaml.safe_load(backend.build_guidellm_profile(cfg))
+    data = profile["spec"]["data"][0]
+
+    assert data["prompt_tokens"] == 256
+    assert data["output_tokens"] == 2048
+
+
+def test_guidellm_profile_rejects_unknown_workload(tmp_path):
+    cfg = _cfg(tmp_path, harness="guidellm", workload="not-a-workload")
+
+    with pytest.raises(ValueError, match="unsupported workload"):
+        backend.build_guidellm_profile(cfg)
+
+
 def test_batch_generation_keeps_large_output_when_context_allows(tmp_path):
     cfg = _cfg(
         tmp_path,
@@ -403,6 +419,147 @@ def test_find_data_access_pod_returns_none_without_matches(
     monkeypatch.setattr(backend, "_kubectl_capture", fake_capture)
 
     assert backend._find_data_access_pod(cfg) is None
+
+
+def test_find_data_access_pod_refuses_ambiguous_labeled_matches(
+    tmp_path, capsys, monkeypatch
+):
+    cfg = _cfg(tmp_path)
+
+    def fake_capture(_cfg, *args):
+        return subprocess.CompletedProcess(
+            args=[],
+            returncode=0,
+            stdout="pod/data-a\npod/data-b\n",
+        )
+
+    monkeypatch.setattr(backend, "_kubectl_capture", fake_capture)
+
+    assert backend._find_data_access_pod(cfg) is None
+    err = capsys.readouterr().err
+    assert "multiple pods labeled" in err
+    assert "llmdbenchmark_data_access_pod" in err
+
+
+def test_find_data_access_pod_handles_missing_kubectl(
+    tmp_path, capsys, monkeypatch
+):
+    cfg = _cfg(tmp_path)
+
+    def fake_run(*args, **kwargs):
+        raise FileNotFoundError("kubectl")
+
+    monkeypatch.setattr(backend.subprocess, "run", fake_run)
+
+    assert backend._find_data_access_pod(cfg) is None
+    assert "could not run" in capsys.readouterr().err
+
+
+def test_kubectl_helpers_warn_when_binary_missing(tmp_path, capsys):
+    cfg = _cfg(tmp_path, kubectl_bin="/nonexistent/kubectl-binary")
+
+    result = backend._kubectl_capture(cfg, "-n", cfg.namespace, "get", "pods")
+    assert result.returncode == 127
+    assert backend._kubectl_run(cfg, "version") == 127
+    assert "could not run" in capsys.readouterr().err
+
+
+def test_build_commands_teardown_only(tmp_path):
+    cfg = _cfg(tmp_path, teardown_only=True)
+    cfg.workspace.mkdir()
+    commands = backend.build_commands(cfg, _profile(cfg), _cluster_config(cfg))
+
+    assert len(commands) == 1
+    assert "teardown" in commands[0]
+    assert "standup" not in commands[0]
+    assert "run" not in commands[0]
+
+
+def test_run_teardown_only_skips_results(tmp_path, monkeypatch):
+    cfg = _cfg(tmp_path, teardown_only=True, dry_run=False)
+    calls: list[list[str]] = []
+    monkeypatch.setattr(
+        backend, "_run_command", lambda _cfg, command: calls.append(command)
+    )
+
+    result = backend.run(cfg)
+
+    assert result == cfg.workspace
+    assert len(calls) == 1
+    assert "teardown" in calls[0]
+    assert not (cfg.results_dir / cfg.model.replace("/", "__")).exists()
+
+
+def test_validate_rejects_teardown_only_with_reuse(tmp_path):
+    cfg = _cfg(tmp_path, teardown_only=True, reuse_dut=True)
+
+    with pytest.raises(ValueError, match="teardown_only"):
+        cfg.validate()
+
+
+def test_main_writes_result_file(tmp_path, monkeypatch):
+    repo = tmp_path / "llmdbenchmark"
+    repo.mkdir()
+    result_dir = tmp_path / "results" / "run"
+    result_dir.mkdir(parents=True)
+    result_file = tmp_path / "result.txt"
+    monkeypatch.setattr(backend, "run", lambda _cfg: result_dir)
+
+    exit_code = backend.main(
+        [
+            "--model",
+            "facebook/opt-125m",
+            "--dut-node",
+            "fp1.example.com",
+            "--harness-node",
+            "fp2.example.com",
+            "--workload",
+            "chat",
+            "--cores",
+            "8",
+            "--llmdbenchmark-repo",
+            str(repo),
+            "--workspace",
+            str(tmp_path / "workspace"),
+            "--result-file",
+            str(result_file),
+        ]
+    )
+
+    assert exit_code == 0
+    assert result_file.read_text().strip() == str(result_dir)
+
+
+def test_main_teardown_only_skips_result_file(tmp_path, monkeypatch):
+    repo = tmp_path / "llmdbenchmark"
+    repo.mkdir()
+    result_file = tmp_path / "result.txt"
+    monkeypatch.setattr(backend, "run", lambda _cfg: tmp_path / "workspace")
+
+    exit_code = backend.main(
+        [
+            "--model",
+            "facebook/opt-125m",
+            "--dut-node",
+            "fp1.example.com",
+            "--harness-node",
+            "fp2.example.com",
+            "--workload",
+            "chat",
+            "--cores",
+            "8",
+            "--llmdbenchmark-repo",
+            str(repo),
+            "--workspace",
+            str(tmp_path / "workspace"),
+            "--teardown-only",
+            "--result-file",
+            str(result_file),
+        ]
+    )
+
+    assert exit_code == 0
+    assert not result_file.exists()
 
 
 def test_normalize_pvc_invokes_normalizer(tmp_path, monkeypatch):

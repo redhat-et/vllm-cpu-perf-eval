@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -420,3 +421,115 @@ def test_result_model_returns_none_for_none_dir():
 def test_unsupported_suite_is_rejected():
     with pytest.raises(ValueError, match="not wired"):
         run_llm_d_benchmark_suite("chat-smoke", _vars())
+
+
+def test_run_suite_returns_result_paths(monkeypatch, tmp_path):
+    """Each successful leg reports its result dir via --result-file."""
+    import cpueval.llm_d_benchmark_runner as runner
+
+    reported = tmp_path / "results" / "model" / "run" / "8cores"
+    reported.mkdir(parents=True)
+
+    def fake_run(command, **kwargs):
+        index = command.index("--result-file")
+        Path(command[index + 1]).write_text(str(reported) + "\n")
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(runner.subprocess, "run", fake_run)
+
+    exit_code, result_dirs = runner.run_llm_d_benchmark_suite(
+        "concurrent-load",
+        _vars(models="tiny", cores="8", workloads="chat"),
+    )
+
+    assert exit_code == 0
+    assert result_dirs == [reported]
+
+
+def test_run_suite_tears_down_group_after_mid_group_failure(monkeypatch):
+    """A failed mid-group leg must not orphan the group's DUT."""
+    import cpueval.llm_d_benchmark_runner as runner
+
+    calls = []
+
+    def fake_run(command, **kwargs):
+        calls.append(command)
+        if (
+            "--workload" in command
+            and command[command.index("--workload") + 1] == "chat"
+            and "--teardown" not in command
+            and "--teardown-only" not in command
+        ):
+            return subprocess.CompletedProcess(command, 1)
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(runner.subprocess, "run", fake_run)
+
+    exit_code, _ = runner.run_llm_d_benchmark_suite(
+        "concurrent-load",
+        _vars(
+            models="tiny",
+            cores="8",
+            workloads="chat,reasoning",
+            llmdbenchmark_teardown=True,
+        ),
+    )
+
+    assert exit_code == 1
+    assert any("--teardown-only" in command for command in calls)
+    # Fail-fast: the later workload leg never runs.
+    assert not any("reasoning" in command for command in calls)
+
+
+def test_run_suite_reuse_never_tears_down(monkeypatch):
+    """Reuse mode must never tear down a pre-existing DUT."""
+    import cpueval.llm_d_benchmark_runner as runner
+
+    calls = []
+
+    def fake_run(command, **kwargs):
+        calls.append(command)
+        return subprocess.CompletedProcess(command, 1)
+
+    monkeypatch.setattr(runner.subprocess, "run", fake_run)
+
+    exit_code, _ = runner.run_llm_d_benchmark_suite(
+        "concurrent-load",
+        _vars(
+            models="tiny",
+            cores="8",
+            workloads="chat",
+            llmdbenchmark_standup_policy="reuse",
+            llmdbenchmark_teardown=True,
+        ),
+    )
+
+    assert exit_code == 1
+    assert not any("--teardown" in command for command in calls)
+    assert not any("--teardown-only" in command for command in calls)
+
+
+def test_run_suite_last_leg_failure_skips_extra_teardown(monkeypatch):
+    """The wrapper already tears down for a failing last leg."""
+    import cpueval.llm_d_benchmark_runner as runner
+
+    calls = []
+
+    def fake_run(command, **kwargs):
+        calls.append(command)
+        return subprocess.CompletedProcess(command, 1)
+
+    monkeypatch.setattr(runner.subprocess, "run", fake_run)
+
+    exit_code, _ = runner.run_llm_d_benchmark_suite(
+        "concurrent-load",
+        _vars(
+            models="tiny",
+            cores="8",
+            workloads="chat",
+            llmdbenchmark_teardown=True,
+        ),
+    )
+
+    assert exit_code == 1
+    assert not any("--teardown-only" in command for command in calls)

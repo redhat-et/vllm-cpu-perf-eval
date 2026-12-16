@@ -505,12 +505,11 @@ def _execute_suite(
     # concurrent-load suite through the shared wrapper.
     if execution_backend == "llm-d-benchmark":
         from cpueval.llm_d_benchmark_runner import (
-            latest_result_dir,
             run_llm_d_benchmark_suite,
         )
 
         try:
-            exit_code = run_llm_d_benchmark_suite(
+            exit_code, result_dirs = run_llm_d_benchmark_suite(
                 suite,
                 final_vars,
                 dry_run=dry_run,
@@ -520,11 +519,7 @@ def _execute_suite(
             raise typer.Exit(1)
 
         if exit_code == 0 and not dry_run:
-            results_root = Path(
-                final_vars.get("llmdbenchmark_results_dir")
-                or get_llm_results_dir()
-            )
-            result_dir = latest_result_dir(results_root)
+            result_dir = result_dirs[-1] if result_dirs else None
             model_hint = _llm_d_benchmark_model_hint(
                 model, models, final_vars, result_dir
             )

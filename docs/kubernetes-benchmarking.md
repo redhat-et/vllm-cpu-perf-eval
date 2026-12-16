@@ -75,9 +75,18 @@ Run the concurrent-load suite through the wrapper:
   --extra llmdbenchmark_kubeconfig=~/.kube/config \
   --extra 'llmdbenchmark_hardware=Intel(R) Xeon(R) 6767P' \
   --extra llmdbenchmark_machine_type=fp1.example.com \
+  --extra llmdbenchmark_storage_class=nfs-rwx \
+  --extra llmdbenchmark_service_account=anyuid-sa \
   --extra llmdbenchmark_standup_policy=group \
   --extra llmdbenchmark_teardown=true
 ```
+
+`llmdbenchmark_storage_class` is applied to both the model and workload PVCs;
+replace `nfs-rwx` with an RWX storage class available on your cluster (the
+default `ocs-storagecluster-cephfs` is OpenShift-specific). The wrapper passes
+`llmdbenchmark_service_account` to the harness and data-access pods: use the
+OpenShift `anyuid-sa` from Prerequisites, or an existing service account in
+the namespace on Kubernetes.
 
 To benchmark an existing DUT instead of deploying a new one:
 
@@ -219,8 +228,9 @@ BR0.2 reports are the result contract:
 - **Prism** — reads the same reports from the workload PVC. The wrapper's
   normalization makes hardware and TPOT visible there.
 
-The generic GuideLLM/inference-perf Streamlit pages remain for existing results
-and are transitional.
+The GuideLLM Streamlit page remains for existing results and is transitional;
+inference-perf results are read through the BR0.2 page and Prism. The
+inference-perf Streamlit page and its loader were removed.
 
 ## Flightpath validation
 
